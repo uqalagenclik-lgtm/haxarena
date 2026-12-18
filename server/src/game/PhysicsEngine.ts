@@ -508,7 +508,8 @@ export class PhysicsEngine {
         const len = Math.hypot(ix, iy);
         ix /= len;
         iy /= len;
-        const accel = p.kickArmed ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+        // Original HaxBall Classic: holding kick slows acceleration by 30% for fine ball control
+        const accel = p.input.kick ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
         p.vx += ix * accel;
         p.vy += iy * accel;
       }
@@ -552,8 +553,9 @@ export class PhysicsEngine {
 
         this.checkSaveBeforeTouch(p);
 
-        this.ball.vx += nx * PHYSICS.KICK_STRENGTH + p.vx * 0.22;
-        this.ball.vy += ny * PHYSICS.KICK_STRENGTH + p.vy * 0.22;
+        // Pure Original HaxBall Classic kick along exact player->ball normal
+        this.ball.vx += nx * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
+        this.ball.vy += ny * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
 
         const newSpeed = Math.hypot(this.ball.vx, this.ball.vy);
         if (newSpeed > PHYSICS.BALL_MAX_SPEED) {
@@ -613,33 +615,36 @@ export class PhysicsEngine {
       }
     }
 
-    // 5. Player-Ball collisions
+    // 5. Player-Ball collisions (Original HaxBall Classic: invMass 0.5 vs 1.0, bCoef 0.25)
     const minBallPlayerDist = PHYSICS.PLAYER_RADIUS + PHYSICS.BALL_RADIUS;
+    const totalInvMass = PHYSICS.PLAYER_INV_MASS + PHYSICS.BALL_INV_MASS;
+    const ballShare = PHYSICS.BALL_INV_MASS / totalInvMass;
+    const playerShare = PHYSICS.PLAYER_INV_MASS / totalInvMass;
     for (const p of playerList) {
       const dx = this.ball.x - p.x;
       const dy = this.ball.y - p.y;
       const dist = Math.hypot(dx, dy);
-      if (dist > 0 && dist < minBallPlayerDist) {
+      if (dist > 0.0001 && dist < minBallPlayerDist) {
         const nx = dx / dist;
         const ny = dy / dist;
         const overlap = minBallPlayerDist - dist;
 
         this.checkSaveBeforeTouch(p);
 
-        // Clean cushioned ball-player collision:
-        // - Zero knockback to player (ball never pushes you backward)
-        // - Zero tangential drag (glides smoothly when maneuvering around the ball)
-        // - Soft bounce (0.22) softens incoming ball cleanly without sticking
-        this.ball.x += nx * overlap;
-        this.ball.y += ny * overlap;
+        this.ball.x += nx * overlap * ballShare;
+        this.ball.y += ny * overlap * ballShare;
+        p.x -= nx * overlap * playerShare;
+        p.y -= ny * overlap * playerShare;
 
         const rvx = this.ball.vx - p.vx;
         const rvy = this.ball.vy - p.vy;
         const velAlongNormal = rvx * nx + rvy * ny;
         if (velAlongNormal < 0) {
-          const jImp = -(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velAlongNormal;
-          this.ball.vx += jImp * nx;
-          this.ball.vy += jImp * ny;
+          const jImp = (-(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velAlongNormal) / totalInvMass;
+          this.ball.vx += jImp * PHYSICS.BALL_INV_MASS * nx;
+          this.ball.vy += jImp * PHYSICS.BALL_INV_MASS * ny;
+          p.vx -= jImp * PHYSICS.PLAYER_INV_MASS * nx;
+          p.vy -= jImp * PHYSICS.PLAYER_INV_MASS * ny;
         }
 
         this.recordBallTouch(p);
@@ -768,54 +773,75 @@ export class PhysicsEngine {
       }
     }
 
-    // 8. Ball pitch & goal-net boundaries
+    // 8. Bulletproof one-sided Ball pitch & goal-net boundaries (zero line tunneling / corner teleport)
     const br = PHYSICS.BALL_RADIUS;
-    const inGoalY = Math.abs(this.ball.y) < goalHalfHeight - br * 0.2;
+    let ballHitWall = false;
 
-    if (Math.abs(this.ball.x) <= pitchHalfWidth) {
-      if (this.ball.y < -pitchHalfHeight + br) {
-        this.ball.y = -pitchHalfHeight + br;
-        if (this.ball.vy < 0) this.ball.vy = -this.ball.vy * PHYSICS.BALL_WALL_BOUNCE;
-      } else if (this.ball.y > pitchHalfHeight - br) {
-        this.ball.y = pitchHalfHeight - br;
-        if (this.ball.vy > 0) this.ball.vy = -this.ball.vy * PHYSICS.BALL_WALL_BOUNCE;
-      }
+    // Top & bottom pitch sidelines ALWAYS contain the ball everywhere
+    if (this.ball.y < -pitchHalfHeight + br) {
+      this.ball.y = -pitchHalfHeight + br;
+      if (this.ball.vy < 0) this.ball.vy = -this.ball.vy * PHYSICS.BALL_WALL_BOUNCE;
+      ballHitWall = true;
+    } else if (this.ball.y > pitchHalfHeight - br) {
+      this.ball.y = pitchHalfHeight - br;
+      if (this.ball.vy > 0) this.ball.vy = -this.ball.vy * PHYSICS.BALL_WALL_BOUNCE;
+      ballHitWall = true;
     }
 
-    if (this.ball.x < -pitchHalfWidth + br) {
-      if (!inGoalY && this.ball.x > -pitchHalfWidth - br) {
+    // Left & right endlines vs goal cages
+    const insideGoalMouthY = Math.abs(this.ball.y) < goalHalfHeight;
+    if (!insideGoalMouthY) {
+      // Strictly outside goal opening -> solid left/right pitch endlines (never leaks into goal net)
+      if (this.ball.x < -pitchHalfWidth + br) {
         this.ball.x = -pitchHalfWidth + br;
         if (this.ball.vx < 0) this.ball.vx = -this.ball.vx * PHYSICS.BALL_WALL_BOUNCE;
-      } else {
-        if (this.ball.x < -pitchHalfWidth - goalDepth + br) {
-          this.ball.x = -pitchHalfWidth - goalDepth + br;
-          if (this.ball.vx < 0) this.ball.vx = -this.ball.vx * 0.35;
-        }
-        if (this.ball.y < -goalHalfHeight + br) {
-          this.ball.y = -goalHalfHeight + br;
-          if (this.ball.vy < 0) this.ball.vy = -this.ball.vy * 0.4;
-        } else if (this.ball.y > goalHalfHeight - br) {
-          this.ball.y = goalHalfHeight - br;
-          if (this.ball.vy > 0) this.ball.vy = -this.ball.vy * 0.4;
-        }
+        ballHitWall = true;
+      } else if (this.ball.x > pitchHalfWidth - br) {
+        this.ball.x = pitchHalfWidth - br;
+        if (this.ball.vx > 0) this.ball.vx = -this.ball.vx * PHYSICS.BALL_WALL_BOUNCE;
+        ballHitWall = true;
+      }
+    } else if (Math.abs(this.ball.x) > pitchHalfWidth) {
+      // Ball has actually crossed into the left or right goal net cage
+      if (this.ball.x < -pitchHalfWidth - goalDepth + br) {
+        this.ball.x = -pitchHalfWidth - goalDepth + br;
+        if (this.ball.vx < 0) this.ball.vx = -this.ball.vx * 0.2;
+        ballHitWall = true;
+      } else if (this.ball.x > pitchHalfWidth + goalDepth - br) {
+        this.ball.x = pitchHalfWidth + goalDepth - br;
+        if (this.ball.vx > 0) this.ball.vx = -this.ball.vx * 0.2;
+        ballHitWall = true;
+      }
+      if (this.ball.y < -goalHalfHeight + br) {
+        this.ball.y = -goalHalfHeight + br;
+        if (this.ball.vy < 0) this.ball.vy = -this.ball.vy * 0.2;
+        ballHitWall = true;
+      } else if (this.ball.y > goalHalfHeight - br) {
+        this.ball.y = goalHalfHeight - br;
+        if (this.ball.vy > 0) this.ball.vy = -this.ball.vy * 0.2;
+        ballHitWall = true;
       }
     }
 
-    if (this.ball.x > pitchHalfWidth - br) {
-      if (!inGoalY && this.ball.x < pitchHalfWidth + br) {
-        this.ball.x = pitchHalfWidth - br;
-        if (this.ball.vx > 0) this.ball.vx = -this.ball.vx * PHYSICS.BALL_WALL_BOUNCE;
-      } else {
-        if (this.ball.x > pitchHalfWidth + goalDepth - br) {
-          this.ball.x = pitchHalfWidth + goalDepth - br;
-          if (this.ball.vx > 0) this.ball.vx = -this.ball.vx * 0.35;
-        }
-        if (this.ball.y < -goalHalfHeight + br) {
-          this.ball.y = -goalHalfHeight + br;
-          if (this.ball.vy < 0) this.ball.vy = -this.ball.vy * 0.4;
-        } else if (this.ball.y > goalHalfHeight - br) {
-          this.ball.y = goalHalfHeight - br;
-          if (this.ball.vy > 0) this.ball.vy = -this.ball.vy * 0.4;
+    // Anti-pinch wall resolve: if the wall pushed the ball back into a player, push player cleanly away
+    // so the ball can never jitter or clip through white pitch lines.
+    if (ballHitWall) {
+      for (const p of playerList) {
+        const dx = this.ball.x - p.x;
+        const dy = this.ball.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.0001 && dist < minBallPlayerDist) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const overlap = minBallPlayerDist - dist;
+          p.x -= nx * overlap;
+          p.y -= ny * overlap;
+          // Re-clamp player to outer stadium bounds
+          const pr = PHYSICS.PLAYER_RADIUS;
+          if (p.x < -outerHalfWidth + pr) p.x = -outerHalfWidth + pr;
+          else if (p.x > outerHalfWidth - pr) p.x = outerHalfWidth - pr;
+          if (p.y < -outerHalfHeight + pr) p.y = -outerHalfHeight + pr;
+          else if (p.y > outerHalfHeight - pr) p.y = outerHalfHeight - pr;
         }
       }
     }

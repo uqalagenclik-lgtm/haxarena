@@ -385,7 +385,8 @@ export function HomeView({
         const len = Math.hypot(ix, iy);
         ix /= len;
         iy /= len;
-        const accel = player.kickArmed ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+        // Original HaxBall Classic: holding kick slows acceleration by 30%
+        const accel = kickHeld ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
         player.vx += ix * accel;
         player.vy += iy * accel;
       }
@@ -435,8 +436,8 @@ export function HomeView({
         if (dist <= PHYSICS.KICK_REACH) {
           const nx = dist > 0.001 ? dx / dist : 1;
           const ny = dist > 0.001 ? dy / dist : 0;
-          ball.vx += nx * PHYSICS.KICK_STRENGTH + player.vx * 0.22;
-          ball.vy += ny * PHYSICS.KICK_STRENGTH + player.vy * 0.22;
+          ball.vx += nx * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
+          ball.vy += ny * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
           const ns = Math.hypot(ball.vx, ball.vy);
           if (ns > PHYSICS.BALL_MAX_SPEED) {
             ball.vx = (ball.vx / ns) * PHYSICS.BALL_MAX_SPEED;
@@ -462,7 +463,7 @@ export function HomeView({
         }
       }
 
-      // Clean cushioned ball-player collision (zero player knockback, zero sticky drag, soft 0.22 cushion)
+      // Original HaxBall Classic ball-player collision (invMass 0.5 vs 1.0, bCoef 0.25)
       const dx = ball.x - player.x;
       const dy = ball.y - player.y;
       const dist = Math.hypot(dx, dy);
@@ -471,16 +472,23 @@ export function HomeView({
         const nx = dx / dist;
         const ny = dy / dist;
         const overlap = minD - dist;
-        ball.x += nx * overlap;
-        ball.y += ny * overlap;
+        const totalInv = PHYSICS.PLAYER_INV_MASS + PHYSICS.BALL_INV_MASS;
+        const ballShare = PHYSICS.BALL_INV_MASS / totalInv;
+        const playerShare = PHYSICS.PLAYER_INV_MASS / totalInv;
+        ball.x += nx * overlap * ballShare;
+        ball.y += ny * overlap * ballShare;
+        player.x -= nx * overlap * playerShare;
+        player.y -= ny * overlap * playerShare;
 
         const rvx = ball.vx - player.vx;
         const rvy = ball.vy - player.vy;
         const velN = rvx * nx + rvy * ny;
         if (velN < 0) {
-          const jImp = -(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velN;
-          ball.vx += jImp * nx;
-          ball.vy += jImp * ny;
+          const jImp = (-(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velN) / totalInv;
+          ball.vx += jImp * PHYSICS.BALL_INV_MASS * nx;
+          ball.vy += jImp * PHYSICS.BALL_INV_MASS * ny;
+          player.vx -= jImp * PHYSICS.PLAYER_INV_MASS * nx;
+          player.vy -= jImp * PHYSICS.PLAYER_INV_MASS * ny;
         }
       }
 
@@ -519,48 +527,72 @@ export function HomeView({
         }
       }
 
-      // Pitch boundaries & goal nets for ball
-      if (ball.y - bR < -ph && Math.abs(ball.x) <= pw + bR) {
+      // Bulletproof one-sided pitch & goal-net boundaries for ball (matches PhysicsEngine 1:1)
+      let ballHitWall = false;
+      if (ball.y < -ph + bR) {
         ball.y = -ph + bR;
-        ball.vy = Math.abs(ball.vy) * PHYSICS.BALL_WALL_BOUNCE;
-      } else if (ball.y + bR > ph && Math.abs(ball.x) <= pw + bR) {
+        if (ball.vy < 0) ball.vy = -ball.vy * PHYSICS.BALL_WALL_BOUNCE;
+        ballHitWall = true;
+      } else if (ball.y > ph - bR) {
         ball.y = ph - bR;
-        ball.vy = -Math.abs(ball.vy) * PHYSICS.BALL_WALL_BOUNCE;
+        if (ball.vy > 0) ball.vy = -ball.vy * PHYSICS.BALL_WALL_BOUNCE;
+        ballHitWall = true;
       }
 
-      const inGoalMouth = Math.abs(ball.y) < gh - bR * 0.25;
-      if (!inGoalMouth && Math.abs(ball.x) <= pw + bR) {
-        if (ball.x - bR < -pw) {
+      const insideGoalMouthY = Math.abs(ball.y) < gh;
+      if (!insideGoalMouthY) {
+        if (ball.x < -pw + bR) {
           ball.x = -pw + bR;
-          ball.vx = Math.abs(ball.vx) * PHYSICS.BALL_WALL_BOUNCE;
-        } else if (ball.x + bR > pw) {
+          if (ball.vx < 0) ball.vx = -ball.vx * PHYSICS.BALL_WALL_BOUNCE;
+          ballHitWall = true;
+        } else if (ball.x > pw - bR) {
           ball.x = pw - bR;
-          ball.vx = -Math.abs(ball.vx) * PHYSICS.BALL_WALL_BOUNCE;
+          if (ball.vx > 0) ball.vx = -ball.vx * PHYSICS.BALL_WALL_BOUNCE;
+          ballHitWall = true;
         }
-      }
-
-      // Inside left/right goal net bounds (ONLY once ball actually passes goal line)
-      if (Math.abs(ball.x) > pw) {
-        if (ball.x - bR < -pw - gd) {
+      } else if (Math.abs(ball.x) > pw) {
+        if (ball.x < -pw - gd + bR) {
           ball.x = -pw - gd + bR;
-          ball.vx = Math.abs(ball.vx) * 0.28;
-        } else if (ball.x + bR > pw + gd) {
+          if (ball.vx < 0) ball.vx = -ball.vx * 0.2;
+          ballHitWall = true;
+        } else if (ball.x > pw + gd - bR) {
           ball.x = pw + gd - bR;
-          ball.vx = -Math.abs(ball.vx) * 0.28;
+          if (ball.vx > 0) ball.vx = -ball.vx * 0.2;
+          ballHitWall = true;
         }
-        if (ball.y - bR < -gh) {
+        if (ball.y < -gh + bR) {
           ball.y = -gh + bR;
-          ball.vy = Math.abs(ball.vy) * 0.35;
-        } else if (ball.y + bR > gh) {
+          if (ball.vy < 0) ball.vy = -ball.vy * 0.2;
+          ballHitWall = true;
+        } else if (ball.y > gh - bR) {
           ball.y = gh - bR;
-          ball.vy = -Math.abs(ball.vy) * 0.35;
+          if (ball.vy > 0) ball.vy = -ball.vy * 0.2;
+          ballHitWall = true;
         }
 
         // Goal scored!
-        if (goalResetTicks === 0 && Math.abs(ball.x) > pw + bR * 0.9) {
+        if (goalResetTicks === 0 && Math.abs(ball.x) > pw + bR * 0.85) {
           goalFlash = 0.85;
           goalResetTicks = 135; // ~1.1s then center reset
           soundEngine.play('goal');
+        }
+      }
+
+      // Anti-pinch wall resolve so player cannot push ball through pitch lines
+      if (ballHitWall) {
+        const bdx = ball.x - player.x;
+        const bdy = ball.y - player.y;
+        const bdist = Math.hypot(bdx, bdy);
+        if (bdist > 0.0001 && bdist < minD) {
+          const nx = bdx / bdist;
+          const ny = bdy / bdist;
+          const overlap = minD - bdist;
+          player.x -= nx * overlap;
+          player.y -= ny * overlap;
+          if (player.x < -ow + pR) player.x = -ow + pR;
+          else if (player.x > ow - pR) player.x = ow - pR;
+          if (player.y < -oh + pR) player.y = -oh + pR;
+          else if (player.y > oh - pR) player.y = oh - pR;
         }
       }
     };

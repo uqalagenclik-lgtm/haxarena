@@ -202,16 +202,17 @@ export const PHYSICS = {
   SNAPSHOT_RATE: 60,
 
   PLAYER_RADIUS: 15,
-  BALL_RADIUS: 8.8,
+  BALL_RADIUS: 10,
   POST_RADIUS: 8,
 
-  // Exact 120 Hz Haxball-calibrated physics (~153 px/s crisp movement, sticky close ball control!)
-  PLAYER_ACCEL: 0.0268,
-  PLAYER_KICKING_ACCEL: 0.0195,
+  // Exact 120 Hz mathematical equivalent of Original HaxBall Classic (60 Hz):
+  // accel=0.10, kickingAccel=0.07, damping=0.96 -> terminal 144 px/s (1.20 px/tick)
+  PLAYER_ACCEL: 0.02475,
+  PLAYER_KICKING_ACCEL: 0.01732,
   PLAYER_SPRINT_ACCEL_MULT: 1.0,
   PLAYER_SPRINT_MAX_MULT: 1.0,
-  PLAYER_DAMPING: 0.9793,
-  PLAYER_MAX_SPEED: 1.28,
+  PLAYER_DAMPING: 0.979796, // sqrt(0.96)
+  PLAYER_MAX_SPEED: 3.0, // high ceiling; natural damping caps running speed at 1.20 px/tick
   PLAYER_INV_MASS: 0.5,
 
   STAMINA_MAX: 100,
@@ -219,20 +220,22 @@ export const PHYSICS = {
   STAMINA_REGEN_PER_TICK: 1,
   STAMINA_MIN_TO_RESUME: 0,
 
-  BALL_DAMPING: 0.99499, // sqrt(0.99)
-  BALL_MAX_SPEED: 5.25,
+  // Original HaxBall Classic ball: damping=0.99, invMass=1.0, bCoef=0.5
+  BALL_DAMPING: 0.994987, // sqrt(0.99)
+  BALL_MAX_SPEED: 8.0,
   BALL_INV_MASS: 1.0,
 
-  // Clean cushioned contact (softens ball on impact, zero player knockback, zero sticky drag)
-  PLAYER_BALL_BOUNCE: 0.22,
-  PLAYER_PLAYER_BOUNCE: 0.5,
-  BALL_WALL_BOUNCE: 0.5,
-  BALL_POST_BOUNCE: 0.62,
+  // Original HaxBall Classic restitution (bCoef1 * bCoef2)
+  PLAYER_BALL_BOUNCE: 0.25,   // 0.5 * 0.5
+  PLAYER_PLAYER_BOUNCE: 0.25, // 0.5 * 0.5
+  BALL_WALL_BOUNCE: 0.5,      // 0.5 * 1.0
+  BALL_POST_BOUNCE: 0.5,
   PLAYER_WALL_BOUNCE: 0.0,
-  PLAYER_POST_BOUNCE: 0.3,
+  PLAYER_POST_BOUNCE: 0.5,
 
-  KICK_REACH: 31.5,
-  KICK_STRENGTH: 2.68,
+  // Original HaxBall Classic kick: reach = 15 + 10 + 4 = 29, kickStrength = 5.0 @ 60Hz -> 2.5 @ 120Hz
+  KICK_REACH: 29.0,
+  KICK_STRENGTH: 2.5,
   KICK_FLASH_TICKS: 18,
   /** Enough time for celebration particles + instant broadcast goal replay */
   GOAL_CELEBRATION_SEC: 3.6,
