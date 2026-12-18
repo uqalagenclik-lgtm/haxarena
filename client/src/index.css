@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.6);
+}
+
+@keyframes hax-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hax-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes hax-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes hax-nebula-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(2.5%, -2.5%, 0) scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+@keyframes hax-flame-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.85)) brightness(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 15px rgba(251, 191, 36, 0.95)) brightness(1.16);
+  }
+}
+
+.hax-spin-slow {
+  animation: hax-spin-slow 8s linear infinite;
+}
+
+.hax-spin-fast {
+  animation: hax-spin-slow 4.2s linear infinite;
+}
+
+.hax-spin-reverse {
+  animation: hax-spin-reverse 6.5s linear infinite;
+}
+
+.hax-text-shimmer {
+  background-size: 220% 220%;
+  animation: hax-shimmer 4.5s ease-in-out infinite;
+}
+
+.hax-nebula-drift {
+  animation: hax-nebula-drift 9s ease-in-out infinite;
+}
+
+.hax-flame-pulse {
+  animation: hax-flame-pulse 1.9s ease-in-out infinite;
+}

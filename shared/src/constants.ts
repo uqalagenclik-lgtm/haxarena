@@ -1,0 +1,441 @@
+export type StadiumSize = 'small' | 'classic' | 'big' | 'stadium';
+export type StadiumThemeId = 'classic_day' | 'night_arena' | 'futsal_court' | 'snow_pitch';
+export type KickEffectId = 'classic' | 'flame' | 'electric' | 'emerald' | 'gold';
+export type GoalCelebrationId = 'confetti' | 'fireworks' | 'shockwave' | 'crown';
+export type PublicSkillTier = 'OPEN' | 'ACEMI' | 'ORTA' | 'PRO' | 'HARDPRO';
+
+export interface PublicSkillTierSpec {
+  id: PublicSkillTier;
+  label: string;
+  rangeLabel: string;
+  color: string;
+  minRankIndex: number;
+  maxRankIndex: number;
+  allowGuests: boolean;
+}
+
+export const PUBLIC_SKILL_TIERS: Record<PublicSkillTier, PublicSkillTierSpec> = {
+  OPEN: {
+    id: 'OPEN',
+    label: 'ER MEYDANI',
+    rangeLabel: 'Tüm Ligler',
+    color: '#facc15',
+    minRankIndex: 0,
+    maxRankIndex: 21,
+    allowGuests: true,
+  },
+  ACEMI: {
+    id: 'ACEMI',
+    label: 'ACEMİ',
+    rangeLabel: 'Bronz III – Gümüş I',
+    color: '#22c55e',
+    minRankIndex: 0,
+    maxRankIndex: 5,
+    allowGuests: true,
+  },
+  ORTA: {
+    id: 'ORTA',
+    label: 'ORTA',
+    rangeLabel: 'Gümüş II – Platin I',
+    color: '#f59e0b',
+    minRankIndex: 4,
+    maxRankIndex: 11,
+    allowGuests: false,
+  },
+  PRO: {
+    id: 'PRO',
+    label: 'PRO',
+    rangeLabel: 'Platin III – Usta I',
+    color: '#c084fc',
+    minRankIndex: 9,
+    maxRankIndex: 17,
+    allowGuests: false,
+  },
+  HARDPRO: {
+    id: 'HARDPRO',
+    label: 'HARDPRO',
+    rangeLabel: 'Elmas III – Şampiyon',
+    color: '#fb7185',
+    minRankIndex: 12,
+    maxRankIndex: 21,
+    allowGuests: false,
+  },
+};
+
+export const PICK_PHASE_DURATION_SEC = 30;
+
+export interface StadiumThemeSpec {
+  id: StadiumThemeId;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  previewBg: string;
+}
+
+export const STADIUM_THEMES: Record<StadiumThemeId, StadiumThemeSpec> = {
+  classic_day: {
+    id: 'classic_day',
+    name: 'Klasik Stadyum',
+    subtitle: 'Canlı yeşil çim ve klasik stadyum atmosferi',
+    accentColor: '#22c55e',
+    previewBg: 'linear-gradient(135deg, #1f5c37 0%, #2d7a4c 100%)',
+  },
+  night_arena: {
+    id: 'night_arena',
+    name: 'Gece Arenası',
+    subtitle: 'Projektör ışıkları ve neon LED kenarlar',
+    accentColor: '#38bdf8',
+    previewBg: 'linear-gradient(135deg, #0b241d 0%, #113b31 100%)',
+  },
+  futsal_court: {
+    id: 'futsal_court',
+    name: 'Futsal Salonu',
+    subtitle: 'Parlak parke zemin ve kapalı salon',
+    accentColor: '#f59e0b',
+    previewBg: 'linear-gradient(135deg, #7c4a21 0%, #a1622a 100%)',
+  },
+  snow_pitch: {
+    id: 'snow_pitch',
+    name: 'Karlı Stadyum',
+    subtitle: 'Kış atmosferi, kar taneleri ve turuncu top',
+    accentColor: '#93c5fd',
+    previewBg: 'linear-gradient(135deg, #476878 0%, #6d8fa0 100%)',
+  },
+};
+
+export interface CosmeticOption<T extends string> {
+  id: T;
+  name: string;
+  description: string;
+  color: string;
+}
+
+export const KICK_EFFECTS: CosmeticOption<KickEffectId>[] = [
+  { id: 'classic', name: 'Klasik Halka', description: 'Keskin beyaz vuruş halkası', color: '#f8fafc' },
+  { id: 'flame', name: 'Alev Patlaması', description: 'Ateş kıvılcımları ve sıcak dalga', color: '#f97316' },
+  { id: 'electric', name: 'Elektrik Şoku', description: 'Mavi şimşek kıvılcımları', color: '#38bdf8' },
+  { id: 'emerald', name: 'Zümrüt Enerji', description: 'Neon yeşil arena darbesi', color: '#10b981' },
+  { id: 'gold', name: 'Altın Şut', description: 'Parlak altın yıldız patlaması', color: '#facc15' },
+];
+
+export const GOAL_CELEBRATIONS: CosmeticOption<GoalCelebrationId>[] = [
+  { id: 'confetti', name: 'Stadyum Konfeti', description: 'Renkli konfeti yağmuru', color: '#ec4899' },
+  { id: 'fireworks', name: 'Havai Fişek', description: 'Çoklu havai fişek patlaması', color: '#f59e0b' },
+  { id: 'shockwave', name: 'Şok Dalgası', description: 'Dev enerji dalgası yayılımı', color: '#22d3ee' },
+  { id: 'crown', name: 'Şampiyon Tacı', description: 'Altın ışıltı ve zafer halkası', color: '#facc15' },
+];
+
+export interface StadiumSpec {
+  id: StadiumSize;
+  label: string;
+  pitchHalfWidth: number;
+  pitchHalfHeight: number;
+  outerHalfWidth: number;
+  outerHalfHeight: number;
+  goalHalfHeight: number;
+  goalDepth: number;
+  centerCircleRadius: number;
+  penaltyWidth: number;
+  penaltyHalfHeight: number;
+}
+
+export const STADIUMS: Record<StadiumSize, StadiumSpec> = {
+  small: {
+    id: 'small',
+    label: 'Küçük (Small)',
+    pitchHalfWidth: 380,
+    pitchHalfHeight: 185,
+    outerHalfWidth: 430,
+    outerHalfHeight: 230,
+    goalHalfHeight: 66,
+    goalDepth: 34,
+    centerCircleRadius: 60,
+    penaltyWidth: 95,
+    penaltyHalfHeight: 105,
+  },
+  classic: {
+    id: 'classic',
+    label: 'Klasik (Classic)',
+    pitchHalfWidth: 460,
+    pitchHalfHeight: 225,
+    outerHalfWidth: 520,
+    outerHalfHeight: 275,
+    goalHalfHeight: 74,
+    goalDepth: 38,
+    centerCircleRadius: 72,
+    penaltyWidth: 115,
+    penaltyHalfHeight: 125,
+  },
+  big: {
+    id: 'big',
+    label: 'Büyük (3v3)',
+    pitchHalfWidth: 560,
+    pitchHalfHeight: 265,
+    outerHalfWidth: 630,
+    outerHalfHeight: 320,
+    goalHalfHeight: 86,
+    goalDepth: 42,
+    centerCircleRadius: 85,
+    penaltyWidth: 135,
+    penaltyHalfHeight: 148,
+  },
+  stadium: {
+    id: 'stadium',
+    label: 'Stadyum (5v5)',
+    pitchHalfWidth: 740,
+    pitchHalfHeight: 340,
+    outerHalfWidth: 820,
+    outerHalfHeight: 400,
+    goalHalfHeight: 102,
+    goalDepth: 48,
+    centerCircleRadius: 100,
+    penaltyWidth: 170,
+    penaltyHalfHeight: 180,
+  },
+};
+
+export const PHYSICS = {
+  // 120 Hz authoritative server physics + 60 Hz volatile snapshots + native 120/144/240+ FPS client rendering
+  TICK_RATE: 120,
+  TICK_MS: 1000 / 120,
+  SNAPSHOT_RATE: 60,
+
+  PLAYER_RADIUS: 15,
+  BALL_RADIUS: 10,
+  POST_RADIUS: 8,
+
+  // Exact 120 Hz scaled Haxball-style physics (~165 px/s base, ~205 px/s sprint)
+  PLAYER_ACCEL: 0.0278,
+  PLAYER_KICKING_ACCEL: 0.0202,
+  PLAYER_SPRINT_ACCEL_MULT: 1.26,
+  PLAYER_SPRINT_MAX_MULT: 1.24,
+  PLAYER_DAMPING: 0.9798, // sqrt(0.96)
+  PLAYER_MAX_SPEED: 1.425,
+  PLAYER_INV_MASS: 0.5,
+
+  // Stamina system (Shift sprint) scaled for 120 Hz
+  STAMINA_MAX: 100,
+  STAMINA_DRAIN_PER_TICK: 0.45,
+  STAMINA_REGEN_PER_TICK: 0.21,
+  STAMINA_MIN_TO_RESUME: 22,
+
+  BALL_DAMPING: 0.99499, // sqrt(0.99)
+  BALL_MAX_SPEED: 5.25,
+  BALL_INV_MASS: 1.0,
+
+  PLAYER_BALL_BOUNCE: 0.5,
+  PLAYER_PLAYER_BOUNCE: 0.5,
+  BALL_WALL_BOUNCE: 0.52,
+  BALL_POST_BOUNCE: 0.62,
+  PLAYER_WALL_BOUNCE: 0.0,
+  PLAYER_POST_BOUNCE: 0.3,
+
+  KICK_REACH: 33,
+  KICK_STRENGTH: 2.8,
+  KICK_FLASH_TICKS: 18,
+  /** Enough time for celebration particles + instant broadcast goal replay */
+  GOAL_CELEBRATION_SEC: 3.6,
+  RECONNECT_GRACE_SEC: 20,
+} as const;
+
+export const AVATAR_COLORS = [
+  '#ef4444',
+  '#f97316',
+  '#eab308',
+  '#22c55e',
+  '#10b981',
+  '#06b6d4',
+  '#3b82f6',
+  '#6366f1',
+  '#a855f7',
+  '#ec4899',
+] as const;
+
+export const CURRENT_SEASON = {
+  number: 1,
+  name: 'Sezon 1',
+  durationDays: 90,
+  placementMatchesRequired: 5,
+} as const;
+
+export const RANKED_MODES = ['RANKED_3V3', 'RANKED_5V5'] as const;
+
+export const CHAMPION_DURATION_MS = 24 * 60 * 60 * 1000;
+
+export function getActiveChampionStreak(
+  championUntil: string | Date | null | undefined,
+  championStreak: number | null | undefined
+): number {
+  if (!championUntil || !championStreak || championStreak <= 0) return 0;
+  const expiresMs =
+    typeof championUntil === 'string' ? Date.parse(championUntil) : championUntil.getTime();
+  if (Number.isNaN(expiresMs) || expiresMs <= Date.now()) return 0;
+  return championStreak;
+}
+
+export const DEFAULT_MMR = 1000;
+export const CLUB_RANKED_WIN_POINTS = 10;
+export const CLUB_CVC_WIN_POINTS = 35;
+export const CLUB_CVC_LOSS_POINTS = 5;
+export const CLUB_CUP_WIN_POINTS = 150;
+
+export type ClubTierId = 'ROOKIE' | 'BRONZE' | 'GOLD' | 'ELITE' | 'LEGEND';
+
+export interface ClubTierSpec {
+  id: ClubTierId;
+  name: string;
+  minPoints: number;
+  color: string;
+  perkLabel: string;
+}
+
+export const CLUB_TIERS: ClubTierSpec[] = [
+  { id: 'ROOKIE', name: 'Çaylak Kulüp', minPoints: 0, color: '#94a3b8', perkLabel: 'Kulüp Etiketi & Sohbet' },
+  { id: 'BRONZE', name: 'Bronz Kulüp', minPoints: 100, color: '#cd7f32', perkLabel: 'Bronz Kalkan Rozeti' },
+  { id: 'GOLD', name: 'Altın Kulüp', minPoints: 500, color: '#facc15', perkLabel: 'Altın Kulüp Çerçevesi' },
+  { id: 'ELITE', name: 'Elit Kulüp', minPoints: 1500, color: '#22d3ee', perkLabel: 'Parlayan [TAG] Efekti' },
+  { id: 'LEGEND', name: 'Efsane Kulüp', minPoints: 3000, color: '#fb7185', perkLabel: 'Kanatlı Efsane Arması' },
+];
+
+export interface ClubMilestoneSpec {
+  key: string;
+  category: 'PERK' | 'MEDAL' | 'CUP';
+  label: string;
+  description: string;
+  accentColor: string;
+  minPoints?: number;
+  minWins?: number;
+  minTrophies?: number;
+}
+
+export const CLUB_MILESTONES: ClubMilestoneSpec[] = [
+  {
+    key: 'club_first_win',
+    category: 'MEDAL',
+    label: 'İlk Kulüp Zaferi',
+    description: 'İlk Kulüp Maçı veya Kulüpler Kupası galibiyeti',
+    accentColor: '#34d399',
+    minWins: 1,
+  },
+  {
+    key: 'club_tier_bronze',
+    category: 'PERK',
+    label: 'Bronz Kalkan Rozeti',
+    description: '100 Kulüp Puanına ulaş',
+    accentColor: '#cd7f32',
+    minPoints: 100,
+  },
+  {
+    key: 'club_tier_gold',
+    category: 'PERK',
+    label: 'Altın Kulüp Çerçevesi',
+    description: '500 Kulüp Puanına ulaş — altın afiş ve kalkan parıltısı',
+    accentColor: '#facc15',
+    minPoints: 500,
+  },
+  {
+    key: 'club_tier_elite',
+    category: 'PERK',
+    label: 'Parlayan [TAG] Efekti',
+    description: '1.500 Kulüp Puanına ulaş — üyelerin kulüp etiketi parlar',
+    accentColor: '#22d3ee',
+    minPoints: 1500,
+  },
+  {
+    key: 'club_tier_legend',
+    category: 'PERK',
+    label: 'Kanatlı Efsane Arması',
+    description: '3.000 Kulüp Puanına ulaş — kulüp kalkanı kanatlanır',
+    accentColor: '#fb7185',
+    minPoints: 3000,
+  },
+  {
+    key: 'club_cup_crown',
+    category: 'CUP',
+    label: 'Şampiyon Kulüp Tacı',
+    description: '21:00 Kulüpler Kupasını kazan — kalkanın üstünde altın taç',
+    accentColor: '#fde047',
+    minTrophies: 1,
+  },
+];
+
+export type ProfileBannerId =
+  | 'stadium_night'
+  | 'cosmic_nebula'
+  | 'inferno_blaze'
+  | 'arctic_aurora'
+  | 'royal_gold'
+  | 'cyber_neon';
+
+export type AvatarEmblemId =
+  | 'number'
+  | 'koi'
+  | 'phoenix'
+  | 'wolf'
+  | 'crown'
+  | 'bolt'
+  | 'swords';
+
+export const PROFILE_BANNERS: Array<{
+  id: ProfileBannerId;
+  name: string;
+  accent: string;
+}> = [
+  { id: 'stadium_night', name: 'Stadyum Gecesi', accent: '#10b981' },
+  { id: 'cosmic_nebula', name: 'Kozmik Bulutsu', accent: '#a855f7' },
+  { id: 'inferno_blaze', name: 'Kor Fırtınası', accent: '#f97316' },
+  { id: 'arctic_aurora', name: 'Kutup Işıkları', accent: '#22d3ee' },
+  { id: 'royal_gold', name: 'Kraliyet Altını', accent: '#facc15' },
+  { id: 'cyber_neon', name: 'Siber Arena', accent: '#6366f1' },
+];
+
+export const AVATAR_EMBLEMS: Array<{
+  id: AvatarEmblemId;
+  name: string;
+  accent: string;
+}> = [
+  { id: 'number', name: 'Forma No', accent: '#e2e8f0' },
+  { id: 'koi', name: 'Koi İkizleri', accent: '#f97316' },
+  { id: 'phoenix', name: 'Alev Anka', accent: '#fb923c' },
+  { id: 'wolf', name: 'Gölge Kurt', accent: '#38bdf8' },
+  { id: 'crown', name: 'Kraliyet Tacı', accent: '#facc15' },
+  { id: 'bolt', name: 'Şimşek', accent: '#22d3ee' },
+  { id: 'swords', name: 'Arena Kılıçları', accent: '#f43f5e' },
+];
+
+export type QuickChatId = 1 | 2 | 3 | 4 | 5 | 6;
+
+export const TEAM_QUICK_CHATS: Array<{ id: QuickChatId; text: string }> = [
+  { id: 1, text: 'Pas ver!' },
+  { id: 2, text: 'Defansa!' },
+  { id: 3, text: 'Ver kaç!' },
+  { id: 4, text: 'Boşa çıkın!' },
+  { id: 5, text: 'Bende!' },
+  { id: 6, text: 'Güzel gol!' },
+];
+
+export function getClubTierInfo(points: number): {
+  current: ClubTierSpec;
+  next: ClubTierSpec | null;
+  progressPercent: number;
+} {
+  let idx = 0;
+  for (let i = CLUB_TIERS.length - 1; i >= 0; i--) {
+    if (points >= CLUB_TIERS[i].minPoints) {
+      idx = i;
+      break;
+    }
+  }
+  const current = CLUB_TIERS[idx];
+  const next = CLUB_TIERS[idx + 1] ?? null;
+  const progressPercent = next
+    ? Math.min(
+        100,
+        Math.max(
+          0,
+          Math.round(((points - current.minPoints) / (next.minPoints - current.minPoints)) * 100)
+        )
+      )
+    : 100;
+  return { current, next, progressPercent };
+}

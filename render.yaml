@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: haxarena-server
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install && npm run db:generate && npm run build
+    startCommand: npm run db:push && npm run start --workspace=server
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        value: file:./prod.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAMES
+        value: burakgiriss

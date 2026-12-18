@@ -1,0 +1,295 @@
+// PostgreSQL / Supabase'e geçiş için yalnızca provider = "postgresql" yapmanız
+// ve DATABASE_URL ortam değişkenini güncellemeniz yeterlidir.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String   @id @default(cuid())
+  username         String   @unique
+  passwordHash     String
+  avatarColor      String   @default("#10b981")
+  jerseyNumber     Int      @default(10)
+  kickEffect       String   @default("classic") // "classic" | "flame" | "electric" | "emerald" | "gold"
+  goalCelebration  String   @default("confetti") // "confetti" | "fireworks" | "shockwave" | "crown"
+  profileBanner    String   @default("stadium_night") // "stadium_night" | "cosmic_nebula" | "inferno_blaze" | "arctic_aurora" | "royal_gold" | "cyber_neon"
+  avatarEmblem     String   @default("number") // "number" | "koi" | "phoenix" | "wolf" | "crown" | "bolt" | "swords"
+  mmr              Int       @default(1000)
+  seasonMmrPeak    Int       @default(1000)
+  placementMatches Int       @default(0)
+  trophies         Int       @default(0)
+  championUntil    DateTime?
+  championStreak   Int       @default(0)
+  wins             Int       @default(0)
+  losses           Int      @default(0)
+  goals            Int      @default(0)
+  assists          Int      @default(0)
+  saves            Int      @default(0)
+  isAdmin          Boolean  @default(false)
+  isBanned         Boolean  @default(false)
+  banReason        String?
+  mutedUntil       DateTime?
+  lastUsernameChangeAt DateTime?
+
+  clubId   String?
+  clubRole String? // "LEADER" | "CAPTAIN" | "MEMBER"
+  club     Club?   @relation(fields: [clubId], references: [id], onDelete: SetNull)
+
+  matchParticipants MatchParticipant[]
+  clubApplications  ClubApplication[]
+  sentInvites       ClubInvite[]       @relation("InviterRelation")
+  receivedInvites   ClubInvite[]       @relation("InviteeRelation")
+  clubMessages      ClubMessage[]
+  sentFriendReqs     Friendship[]       @relation("FriendRequester")
+  receivedFriendReqs Friendship[]       @relation("FriendAddressee")
+  modeRatings        PlayerModeRating[]
+  seasonHistory      SeasonHistory[]
+  rewards            PlayerReward[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([mmr])
+  @@index([clubId])
+}
+
+model Club {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  tag            String   @unique
+  description    String   @default("")
+  primaryColor   String   @default("#ef4444")
+  secondaryColor String   @default("#facc15")
+  points         Int      @default(0)
+  trophies       Int      @default(0)
+  wins           Int      @default(0)
+  losses         Int      @default(0)
+
+  members      User[]
+  applications ClubApplication[]
+  invites      ClubInvite[]
+  messages     ClubMessage[]
+  rewards      ClubReward[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([points])
+}
+
+model ClubReward {
+  id          String   @id @default(cuid())
+  clubId      String
+  rewardKey   String
+  category    String   // "CUP" | "MEDAL" | "PERK"
+  label       String
+  description String   @default("")
+  accentColor String   @default("#facc15")
+  unlockedAt  DateTime @default(now())
+
+  club Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@unique([clubId, rewardKey])
+  @@index([clubId])
+}
+
+model ClubApplication {
+  id      String @id @default(cuid())
+  clubId  String
+  userId  String
+  message String @default("")
+  status  String @default("PENDING") // "PENDING" | "ACCEPTED" | "REJECTED"
+
+  club Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([clubId, status])
+  @@index([userId, status])
+}
+
+model ClubInvite {
+  id        String @id @default(cuid())
+  clubId    String
+  inviterId String
+  inviteeId String
+  status    String @default("PENDING") // "PENDING" | "ACCEPTED" | "REJECTED"
+
+  club    Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  inviter User @relation("InviterRelation", fields: [inviterId], references: [id], onDelete: Cascade)
+  invitee User @relation("InviteeRelation", fields: [inviteeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([inviteeId, status])
+  @@index([clubId, status])
+}
+
+model ClubMessage {
+  id      String @id @default(cuid())
+  clubId  String
+  userId  String
+  content String
+
+  club Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([clubId, createdAt])
+}
+
+model Match {
+  id          String  @id @default(cuid())
+  matchKey    String? @unique // Idempotency key prevents double scoring
+  mode        String  // "RANKED_3V3" | "RANKED_5V5" | "CUSTOM" | "CVC" | "TOURNAMENT"
+  stadiumSize String  // "small" | "classic" | "big" | "stadium"
+  redScore    Int
+  blueScore   Int
+  winnerTeam  String  // "RED" | "BLUE"
+  durationSec Int
+  isOvertime  Boolean @default(false)
+  redClubId   String?
+  blueClubId  String?
+
+  participants MatchParticipant[]
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([mode, createdAt])
+}
+
+model MatchParticipant {
+  id              String @id @default(cuid())
+  matchId         String
+  userId          String
+  team            String // "RED" | "BLUE"
+  goals           Int    @default(0)
+  assists         Int    @default(0)
+  saves           Int    @default(0)
+  mmrBefore       Int
+  mmrAfter        Int
+  mmrDelta        Int
+  rankIndexBefore Int    @default(0)
+  rankIndexAfter  Int    @default(0)
+  rpBefore        Int    @default(0)
+  rpAfter         Int    @default(0)
+  rpDelta         Int    @default(0)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([matchId])
+}
+
+model Season {
+  id        String   @id @default(cuid())
+  number    Int      @unique
+  name      String
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  ratings PlayerModeRating[]
+  history SeasonHistory[]
+}
+
+model PlayerModeRating {
+  id              String @id @default(cuid())
+  userId          String
+  seasonId        String
+  mode            String // "RANKED_3V3" | "RANKED_5V5"
+  hiddenMmr       Int    @default(1000)
+  rankIndex       Int    @default(0) // 0=Bronz III .. 20=Büyük Usta I, 21=Şampiyon
+  rp              Int    @default(0)
+  peakRankIndex   Int    @default(0)
+  peakMmr         Int    @default(1000)
+  demotionShield  Int    @default(2)
+  wins            Int    @default(0)
+  losses          Int    @default(0)
+  goals           Int    @default(0)
+  assists         Int    @default(0)
+  saves           Int    @default(0)
+  placementPlayed Int    @default(0)
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, seasonId, mode])
+  @@index([seasonId, mode, rankIndex, rp, hiddenMmr])
+}
+
+model SeasonHistory {
+  id             String   @id @default(cuid())
+  userId         String
+  seasonId       String
+  mode           String
+  finalRankIndex Int
+  finalRp        Int
+  peakRankIndex  Int
+  finalMmr       Int
+  wins           Int      @default(0)
+  losses         Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, seasonId, mode])
+  @@index([userId])
+}
+
+model PlayerReward {
+  id           String   @id @default(cuid())
+  userId       String
+  rewardKey    String
+  category     String   // "CUP" | "MEDAL" | "FRAME" | "NAME_COLOR" | "TITLE" | "GOAL_BANNER"
+  label        String
+  seasonNumber Int?
+  accentColor  String   @default("#facc15")
+  showcased    Boolean  @default(false)
+  equipped     Boolean  @default(false)
+  unlockedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, rewardKey])
+  @@index([userId, category])
+}
+
+model SuspiciousMatchLog {
+  id        String   @id @default(cuid())
+  matchId   String?
+  mode      String
+  reason    String   // "REPEATED_OPPONENT" | "ULTRA_SHORT_FORFEIT" | "AFK_DETECTED"
+  details   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Friendship {
+  id          String   @id @default(cuid())
+  requesterId String
+  addresseeId String
+  status      String   @default("PENDING") // "PENDING" | "ACCEPTED" | "REJECTED"
+  createdAt   DateTime @default(now())
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([requesterId, status])
+  @@index([addresseeId, status])
+}
