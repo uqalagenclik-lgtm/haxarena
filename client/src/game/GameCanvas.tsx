@@ -4,6 +4,7 @@ import type {
   GameSnapshot,
   InputState,
   QuickChatId,
+  RoomChatMessage,
   StadiumSize,
   StadiumThemeId,
   TeamQuickChatEvent,
@@ -104,11 +105,19 @@ export function GameCanvas({
       soundEngine.playQuickChat();
     };
 
+    const handleRoomChatBubble = (msg: RoomChatMessage) => {
+      if (msg.isTeamOnly) return; // quickChat already draws the cyan TAKIM bubble
+      if (!msg.senderId || (msg.team !== 'RED' && msg.team !== 'BLUE')) return;
+      renderer.pushChatBubble(msg.senderId, msg.content, msg.team, false, 2000);
+    };
+
     socket.on('game:snapshot', handleSnapshot);
     socket.on('game:quickChat', handleQuickChat);
+    socket.on('chat:message', handleRoomChatBubble);
     return () => {
       socket.off('game:snapshot', handleSnapshot);
       socket.off('game:quickChat', handleQuickChat);
+      socket.off('chat:message', handleRoomChatBubble);
     };
   }, [socket]);
 

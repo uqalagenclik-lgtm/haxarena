@@ -772,11 +772,12 @@ export function HomeView({
       ctx.arc(player.x - pR * 0.2, player.y - pR * 0.22, pR * 0.55, 0, Math.PI * 2);
       ctx.fill();
 
+      const borderW = player.kickArmed || player.kickFlash > 0 ? 3.2 : 2.6;
       ctx.strokeStyle =
         player.kickFlash > 0 || player.kickArmed ? '#ffffff' : '#0f172a';
-      ctx.lineWidth = player.kickArmed || player.kickFlash > 0 ? 3.4 : 2.8;
+      ctx.lineWidth = borderW;
       ctx.beginPath();
-      ctx.arc(player.x, player.y, pR, 0, Math.PI * 2);
+      ctx.arc(player.x, player.y, pR - borderW * 0.5, 0, Math.PI * 2);
       ctx.stroke();
 
       if (streak > 0) {
@@ -813,8 +814,11 @@ export function HomeView({
       ctx.arc(ball.x, ball.y, bR, 0, Math.PI * 2);
       ctx.fill();
 
+      const ballBorderW = 2.2;
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = ballBorderW;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, bR - ballBorderW * 0.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 

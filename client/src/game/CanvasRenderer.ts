@@ -79,10 +79,10 @@ export class CanvasRenderer {
   private replayStartedAt = 0;
   private lastPhase: string = 'WAITING';
 
-  // Team-only tactical quick-chat speech bubbles (keys 1-6)
+  // Floating in-game chat & team quick-chat speech bubbles (2s fade, full history stays in bottom-left chat)
   private quickChatBubbles = new Map<
     string,
-    { text: string; team: 'RED' | 'BLUE'; createdAt: number; expiresAt: number }
+    { text: string; team: 'RED' | 'BLUE'; isTeamOnly: boolean; createdAt: number; expiresAt: number }
   >();
 
   // 0ms Client-Side Prediction state for local player (instant HaxBall feel on online servers!)
@@ -194,12 +194,26 @@ export class CanvasRenderer {
   }
 
   public pushQuickChat(ev: TeamQuickChatEvent): void {
+    this.pushChatBubble(ev.playerId, ev.text, ev.team, true, 2000);
+  }
+
+  public pushChatBubble(
+    playerId: string,
+    rawText: string,
+    team: 'RED' | 'BLUE',
+    isTeamOnly = false,
+    durationMs = 2000
+  ): void {
+    const clean = rawText.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    const text = clean.length > 36 ? `${clean.slice(0, 35)}…` : clean;
     const now = performance.now();
-    this.quickChatBubbles.set(ev.playerId, {
-      text: ev.text,
-      team: ev.team,
+    this.quickChatBubbles.set(playerId, {
+      text,
+      team,
+      isTeamOnly,
       createdAt: now,
-      expiresAt: now + 2700,
+      expiresAt: now + durationMs,
     });
   }
 
@@ -498,12 +512,14 @@ export class CanvasRenderer {
   private stepLocalPrediction(
     liveLatest: GameSnapshot,
     serverMe: PlayerEntitySnapshot,
+    otherPlayers: PlayerEntitySnapshot[],
     stadiumSize: StadiumSize
   ): { x: number; y: number; vx: number; vy: number } {
     const now = performance.now();
     const stadium = STADIUMS[stadiumSize];
     const r = PHYSICS.PLAYER_RADIUS;
     const postR = PHYSICS.POST_RADIUS;
+    const minPlayerDist = r * 2;
     const {
       pitchHalfWidth: pw,
       goalHalfHeight: gh,
@@ -586,6 +602,27 @@ export class CanvasRenderer {
       }
       this.pred.x += this.pred.vx;
       this.pred.y += this.pred.vy;
+
+      // Local player vs other players (prevents overlapping teammates/opponents)
+      for (const other of otherPlayers) {
+        const dx = this.pred.x - other.x;
+        const dy = this.pred.y - other.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.0001 && dist < minPlayerDist) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          this.pred.x = other.x + nx * minPlayerDist;
+          this.pred.y = other.y + ny * minPlayerDist;
+          const rvx = this.pred.vx - other.vx;
+          const rvy = this.pred.vy - other.vy;
+          const vn = rvx * nx + rvy * ny;
+          if (vn < 0) {
+            const j = -(1 + PHYSICS.PLAYER_PLAYER_BOUNCE) * vn * 0.5;
+            this.pred.vx += j * nx;
+            this.pred.vy += j * ny;
+          }
+        }
+      }
 
       // Goalposts
       const minPPost = r + postR;
@@ -676,7 +713,7 @@ export class CanvasRenderer {
     const { snap: rawSnap, isReplay } = this.getDisplaySnapshot();
     const liveLatest = this.buffer[this.buffer.length - 1]?.snapshot ?? null;
 
-    // Apply 0ms Client-Side Prediction for local player during live play
+    // Apply holistic 0ms Client-Side Prediction (player + other players + wall-safe zero-overlap ball)
     let snap = rawSnap;
     if (
       !isReplay &&
@@ -689,15 +726,111 @@ export class CanvasRenderer {
     ) {
       const serverMe = liveLatest.players.find((p) => p.id === localPlayerId);
       if (serverMe) {
-        const predicted = this.stepLocalPrediction(liveLatest, serverMe, stadiumSize);
+        const otherPlayers = rawSnap.players.filter((p) => p.id !== localPlayerId);
+        const predicted = this.stepLocalPrediction(liveLatest, serverMe, otherPlayers, stadiumSize);
+
+        // Zero-overlap wall-safe visual contact between predicted local player and ball
+        let renderBallX = rawSnap.ball.x;
+        let renderBallY = rawSnap.ball.y;
+        let renderPlayerX = predicted.x;
+        let renderPlayerY = predicted.y;
+        const pR = PHYSICS.PLAYER_RADIUS;
+        const bR = PHYSICS.BALL_RADIUS;
+        const postR = PHYSICS.POST_RADIUS;
+        const minPB = pR + bR;
+        const bdx = renderBallX - renderPlayerX;
+        const bdy = renderBallY - renderPlayerY;
+        const bDist = Math.hypot(bdx, bdy);
+
+        if (bDist > 0.0001 && bDist < minPB) {
+          const nx = bdx / bDist;
+          const ny = bdy / bDist;
+          renderBallX = renderPlayerX + nx * minPB;
+          renderBallY = renderPlayerY + ny * minPB;
+
+          // Keep visually nudged ball strictly inside pitch walls, goalposts & goal cages
+          const { pitchHalfWidth: pw, pitchHalfHeight: ph, goalHalfHeight: gh, goalDepth: gd, outerHalfWidth: ow, outerHalfHeight: oh } = stadium;
+          let hitConstraint = false;
+          if (renderBallY < -ph + bR) {
+            renderBallY = -ph + bR;
+            hitConstraint = true;
+          } else if (renderBallY > ph - bR) {
+            renderBallY = ph - bR;
+            hitConstraint = true;
+          }
+
+          if (Math.abs(renderBallY) >= gh) {
+            if (renderBallX < -pw + bR) {
+              renderBallX = -pw + bR;
+              hitConstraint = true;
+            } else if (renderBallX > pw - bR) {
+              renderBallX = pw - bR;
+              hitConstraint = true;
+            }
+          } else if (Math.abs(renderBallX) > pw) {
+            if (renderBallX < -pw - gd + bR) {
+              renderBallX = -pw - gd + bR;
+              hitConstraint = true;
+            } else if (renderBallX > pw + gd - bR) {
+              renderBallX = pw + gd - bR;
+              hitConstraint = true;
+            }
+            if (renderBallY < -gh + bR) {
+              renderBallY = -gh + bR;
+              hitConstraint = true;
+            } else if (renderBallY > gh - bR) {
+              renderBallY = gh - bR;
+              hitConstraint = true;
+            }
+          }
+
+          const posts = [
+            { x: -pw, y: -gh },
+            { x: -pw, y: gh },
+            { x: pw, y: -gh },
+            { x: pw, y: gh },
+          ];
+          const minBPost = bR + postR;
+          for (const post of posts) {
+            const pdx = renderBallX - post.x;
+            const pdy = renderBallY - post.y;
+            const pd = Math.hypot(pdx, pdy);
+            if (pd > 0.0001 && pd < minBPost) {
+              renderBallX = post.x + (pdx / pd) * minBPost;
+              renderBallY = post.y + (pdy / pd) * minBPost;
+              hitConstraint = true;
+            }
+          }
+
+          // If wall/post clamped the ball back into the player, push player cleanly back out
+          if (hitConstraint) {
+            const rdx = renderBallX - renderPlayerX;
+            const rdy = renderBallY - renderPlayerY;
+            const rDist = Math.hypot(rdx, rdy);
+            if (rDist > 0.0001 && rDist < minPB) {
+              renderPlayerX = renderBallX - (rdx / rDist) * minPB;
+              renderPlayerY = renderBallY - (rdy / rDist) * minPB;
+              renderPlayerX = Math.max(-ow + pR, Math.min(ow - pR, renderPlayerX));
+              renderPlayerY = Math.max(-oh + pR, Math.min(oh - pR, renderPlayerY));
+              this.pred.x = renderPlayerX;
+              this.pred.y = renderPlayerY;
+            }
+          }
+        }
+
         snap = {
           ...rawSnap,
+          ball: {
+            ...rawSnap.ball,
+            x: renderBallX,
+            y: renderBallY,
+          },
           players: rawSnap.players.map((p) =>
             p.id === localPlayerId
               ? {
                   ...p,
-                  x: predicted.x,
-                  y: predicted.y,
+                  x: renderPlayerX,
+                  y: renderPlayerY,
                   vx: predicted.vx,
                   vy: predicted.vy,
                   kickActive: p.kickActive || this.localInput.kick,
@@ -992,6 +1125,31 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
+    // 9.5 Floating In-Game Chat & Tactical Speech Bubbles (rendered cleanly above discs, ball & posts)
+    if (snap && this.quickChatBubbles.size > 0) {
+      const bubbleNow = performance.now();
+      const pr = PHYSICS.PLAYER_RADIUS;
+      for (const p of snap.players) {
+        const bubble = this.quickChatBubbles.get(p.id);
+        if (!bubble) continue;
+        if (bubbleNow >= bubble.expiresAt) {
+          this.quickChatBubbles.delete(p.id);
+          continue;
+        }
+        this.drawQuickChatBubble(
+          ctx,
+          p.x,
+          p.y - pr - 12,
+          bubble.text,
+          bubble.team,
+          bubble.isTeamOnly,
+          bubble.createdAt,
+          bubble.expiresAt,
+          bubbleNow
+        );
+      }
+    }
+
     // 10. Particles
     for (const pt of this.particles) {
       ctx.save();
@@ -1127,11 +1285,12 @@ export class CanvasRenderer {
     ctx.arc(p.x - r * 0.2, p.y - r * 0.22, r * 0.55, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp thick outer border (pure white when kicking, solid crisp black normally!)
+    // Crisp thick outer border inset cleanly inside physics radius (0px visual overlap!)
+    const borderW = p.kickActive || p.kickFlash ? 3.2 : 2.6;
     ctx.strokeStyle = p.kickFlash || p.kickActive ? '#ffffff' : '#0f172a';
-    ctx.lineWidth = p.kickActive || p.kickFlash ? 3.4 : 2.8;
+    ctx.lineWidth = borderW;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r - borderW * 0.5, 0, Math.PI * 2);
     ctx.stroke();
 
     // Inside the disc: 24h Blazing Champion Cup avatar (replaces jersey number!) OR crisp jersey number
@@ -1158,16 +1317,6 @@ export class CanvasRenderer {
     ctx.fillStyle = '#ffffff';
     ctx.fillText(label, p.x, p.y + r + 7.5);
 
-    // Team-only Tactical Quick-Chat Speech Bubble above teammate disc
-    const bubble = this.quickChatBubbles.get(p.id);
-    if (bubble) {
-      if (now >= bubble.expiresAt) {
-        this.quickChatBubbles.delete(p.id);
-      } else {
-        this.drawQuickChatBubble(ctx, p.x, p.y - r - 14, bubble.text, bubble.team, bubble.createdAt, bubble.expiresAt, now);
-      }
-    }
-
     ctx.restore();
   }
 
@@ -1177,45 +1326,61 @@ export class CanvasRenderer {
     y: number,
     text: string,
     team: 'RED' | 'BLUE',
+    isTeamOnly: boolean,
     createdAt: number,
     expiresAt: number,
     now: number
   ): void {
     const age = now - createdAt;
     const rem = expiresAt - now;
-    const popScale = age < 130 ? 0.72 + (age / 130) * 0.28 : 1;
-    const alpha = rem < 380 ? Math.max(0, rem / 380) : 1;
-    const floatY = age < 220 ? (1 - age / 220) * 4 : 0;
+    const popScale = age < 110 ? 0.78 + (age / 110) * 0.22 : 1;
+    const alpha = rem < 340 ? Math.max(0, rem / 340) : 1;
+    const floatY = age < 180 ? (1 - age / 180) * 4 : 0;
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(x, y + floatY);
     ctx.scale(popScale, popScale);
 
-    ctx.font = '800 11px Inter, system-ui, sans-serif';
-    const textW = ctx.measureText(text).width;
-    const padX = 9;
-    const pillW = textW + padX * 2;
-    const pillH = 22;
-    const accent = team === 'RED' ? '#f87171' : '#38bdf8';
+    const accent = isTeamOnly ? '#22d3ee' : team === 'RED' ? '#f87171' : '#38bdf8';
+    const padX = 10;
+    const pillH = 23;
 
-    // Subtle shadow
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    ctx.shadowBlur = 8;
+    ctx.font = '700 11px Inter, system-ui, sans-serif';
+    const textW = ctx.measureText(text).width;
+
+    let badgeW = 0;
+    const badgeGap = 6;
+    if (isTeamOnly) {
+      ctx.font = '900 8.5px Inter, system-ui, sans-serif';
+      badgeW = ctx.measureText('TAKIM').width + 8;
+    }
+
+    const contentW = isTeamOnly ? badgeW + badgeGap + textW : textW;
+    const pillW = Math.max(40, contentW + padX * 2);
+
+    // Subtle team-tinted esports glow + depth shadow
+    ctx.shadowColor = isTeamOnly
+      ? 'rgba(34, 211, 238, 0.45)'
+      : team === 'RED'
+        ? 'rgba(248, 113, 113, 0.42)'
+        : 'rgba(56, 189, 248, 0.42)';
+    ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 2;
 
-    // Dark pill body
-    ctx.fillStyle = 'rgba(9, 14, 26, 0.94)';
+    // Dark translucent glass pill
+    ctx.fillStyle = 'rgba(9, 14, 26, 0.92)';
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(-pillW / 2, -pillH, pillW, pillH, 8);
+    ctx.roundRect(-pillW / 2, -pillH, pillW, pillH, 9);
     ctx.fill();
     ctx.stroke();
 
-    // Pointer triangle pointing down to the disc
+    // Pointer triangle pointing cleanly down to player disc
     ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(9, 14, 26, 0.94)';
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = 'rgba(9, 14, 26, 0.92)';
     ctx.beginPath();
     ctx.moveTo(-4.5, -1);
     ctx.lineTo(4.5, -1);
@@ -1230,11 +1395,33 @@ export class CanvasRenderer {
     ctx.lineTo(4.5, 0);
     ctx.stroke();
 
-    // Crisp callout text
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(text, 0, -pillH / 2 + 0.5);
+    const startX = -contentW / 2;
+    const centerY = -pillH / 2 + 0.5;
+
+    if (isTeamOnly) {
+      // Crisp cyan "TAKIM" micro-badge
+      const bh = 13;
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
+      ctx.beginPath();
+      ctx.roundRect(startX, centerY - bh / 2 - 0.5, badgeW, bh, 4);
+      ctx.fill();
+      ctx.font = '900 8.5px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillText('TAKIM', startX + badgeW / 2, centerY);
+
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ecfeff';
+      ctx.fillText(text, startX + badgeW + badgeGap, centerY);
+    } else {
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, 0, centerY);
+    }
 
     ctx.restore();
   }
@@ -1258,11 +1445,12 @@ export class CanvasRenderer {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp unmistakable thick black outline just like Haxball!
+    // Crisp thick black outline inset strictly inside physics radius (pixel-perfect ball-disc contact!)
+    const ballBorderW = 2.2;
     ctx.strokeStyle = '#0b0f17';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = ballBorderW;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(x, y, r - ballBorderW * 0.5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }

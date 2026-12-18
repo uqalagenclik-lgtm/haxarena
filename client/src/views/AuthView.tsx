@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AVATAR_COLORS, type UserProfile } from '@haxarena/shared';
 import { api, setAuthToken } from '../services/api';
 import { LogIn, UserPlus, UserCheck } from 'lucide-react';
+import authStadiumBg from '../assets/auth-stadium-bg.jpg';
 
 interface AuthViewProps {
   onAuthenticated: (user: UserProfile, token: string) => void;
@@ -12,7 +13,6 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
   const [tab, setTab] = useState<'login' | 'register' | 'guest'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [avatarColor, setAvatarColor] = useState<string>(AVATAR_COLORS[4]);
   const [guestName, setGuestName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -33,7 +33,11 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
         setAuthToken(res.token);
         onAuthenticated(res.user, res.token);
       } else {
-        const res = await api.register({ username, password, avatarColor });
+        const res = await api.register({
+          username,
+          password,
+          avatarColor: AVATAR_COLORS[4],
+        });
         setAuthToken(res.token);
         onAuthenticated(res.user, res.token);
       }
@@ -45,18 +49,23 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#090d16] px-4 py-10 relative overflow-hidden">
-      {/* Subtle Stadium Pitch Glow */}
-      <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 h-96 w-[44rem] rounded-full bg-emerald-500/10 blur-3xl" />
+    <div
+      className="min-h-screen w-full flex items-center justify-center bg-[#090d16] px-4 py-8 relative overflow-hidden bg-cover bg-center bg-no-repeat"
+      style={{
+        backgroundImage: `url(${authStadiumBg})`,
+      }}
+    >
+      {/* Subtle atmospheric dark vignette so the stadium pops while keeping focus crisp */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/25 via-slate-950/10 to-slate-950/45" />
 
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0e1524]/90 p-7 shadow-2xl backdrop-blur">
+      <div className="relative z-10 w-full max-w-[430px] rounded-2xl border border-slate-800/90 bg-[#0b1120]/95 p-7 sm:p-8 shadow-[0_24px_80px_rgba(0,0,0,0.85)] backdrop-blur-sm">
         <div className="text-center mb-6">
           <h1 className="text-3xl font-black tracking-wider text-white">
             HAX<span className="text-amber-400">ARENA</span>
           </h1>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/90 p-1 mb-6 border border-slate-800">
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#0e1627] p-1 mb-6 border border-slate-800/90">
           <button
             type="button"
             onClick={() => {
@@ -99,19 +108,16 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
           {tab === 'guest' ? (
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Takma Ad (Özel Odalar & Pratik)
+                Kullanıcı Adı
               </label>
               <input
                 type="text"
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
                 maxLength={16}
-                placeholder="Örn: Forvet99"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                placeholder="Kullanıcı adınız"
+                className="w-full rounded-xl border border-slate-700/80 bg-[#080d1a] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
               />
-              <p className="mt-2 text-xs text-slate-400">
-                Misafir hesaplar özel odalarda ve pratik modunda oynayabilir. Dereceli lig ve kulüp sistemi için hesap oluşturun.
-              </p>
             </div>
           ) : (
             <>
@@ -126,7 +132,7 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
                   onChange={(e) => setUsername(e.target.value)}
                   maxLength={18}
                   placeholder="Kullanıcı adınız"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/80 bg-[#080d1a] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
 
@@ -140,31 +146,9 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/80 bg-[#080d1a] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
-
-              {tab === 'register' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Avatar Rengi
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {AVATAR_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setAvatarColor(c)}
-                        className={`h-7 w-7 rounded-full border-2 transition ${
-                          avatarColor === c ? 'border-white scale-110' : 'border-transparent opacity-75 hover:opacity-100'
-                        }`}
-                        style={{ backgroundColor: c }}
-                        aria-label={`Renk ${c}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
             </>
           )}
 
@@ -184,14 +168,10 @@ export function AuthView({ onAuthenticated, onContinueGuest }: AuthViewProps) {
               : tab === 'login'
                 ? 'Giriş Yap'
                 : tab === 'register'
-                  ? 'Hesap Oluştur (1000 MMR)'
-                  : 'Misafir Olarak Devam Et'}
+                  ? 'Hesap Oluştur'
+                  : 'Misafir Olarak Gir'}
           </button>
         </form>
-
-        <div className="mt-5 pt-4 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
-          Hazır test hesapları: <span className="text-slate-300 font-mono">Kaan</span> / <span className="text-slate-300 font-mono">Mert</span> / <span className="text-slate-300 font-mono">Emre</span> (Şifre: <span className="text-slate-300 font-mono">123456</span>)
-        </div>
       </div>
     </div>
   );
