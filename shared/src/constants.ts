@@ -1,5 +1,6 @@
 export type StadiumSize = 'small' | 'classic' | 'big' | 'stadium';
 export type StadiumThemeId = 'classic_day' | 'night_arena' | 'futsal_court' | 'snow_pitch';
+export const DEFAULT_STADIUM_THEME: StadiumThemeId = 'night_arena';
 export type KickEffectId = 'classic' | 'flame' | 'electric' | 'emerald' | 'gold';
 export type GoalCelebrationId = 'confetti' | 'fireworks' | 'shockwave' | 'crown';
 export type PublicSkillTier = 'OPEN' | 'ACEMI' | 'ORTA' | 'PRO' | 'HARDPRO';
@@ -201,37 +202,37 @@ export const PHYSICS = {
   SNAPSHOT_RATE: 60,
 
   PLAYER_RADIUS: 15,
-  BALL_RADIUS: 10,
+  BALL_RADIUS: 8.8,
   POST_RADIUS: 8,
 
-  // Exact 120 Hz scaled Haxball-style physics (~165 px/s base, ~205 px/s sprint)
-  PLAYER_ACCEL: 0.0278,
-  PLAYER_KICKING_ACCEL: 0.0202,
-  PLAYER_SPRINT_ACCEL_MULT: 1.26,
-  PLAYER_SPRINT_MAX_MULT: 1.24,
-  PLAYER_DAMPING: 0.9798, // sqrt(0.96)
-  PLAYER_MAX_SPEED: 1.425,
+  // Exact 120 Hz Haxball-calibrated physics (~153 px/s crisp movement, sticky close ball control!)
+  PLAYER_ACCEL: 0.0268,
+  PLAYER_KICKING_ACCEL: 0.0195,
+  PLAYER_SPRINT_ACCEL_MULT: 1.0,
+  PLAYER_SPRINT_MAX_MULT: 1.0,
+  PLAYER_DAMPING: 0.9793,
+  PLAYER_MAX_SPEED: 1.28,
   PLAYER_INV_MASS: 0.5,
 
-  // Stamina system (Shift sprint) scaled for 120 Hz
   STAMINA_MAX: 100,
-  STAMINA_DRAIN_PER_TICK: 0.45,
-  STAMINA_REGEN_PER_TICK: 0.21,
-  STAMINA_MIN_TO_RESUME: 22,
+  STAMINA_DRAIN_PER_TICK: 0,
+  STAMINA_REGEN_PER_TICK: 1,
+  STAMINA_MIN_TO_RESUME: 0,
 
   BALL_DAMPING: 0.99499, // sqrt(0.99)
   BALL_MAX_SPEED: 5.25,
   BALL_INV_MASS: 1.0,
 
-  PLAYER_BALL_BOUNCE: 0.5,
+  // Clean cushioned contact (softens ball on impact, zero player knockback, zero sticky drag)
+  PLAYER_BALL_BOUNCE: 0.22,
   PLAYER_PLAYER_BOUNCE: 0.5,
-  BALL_WALL_BOUNCE: 0.52,
+  BALL_WALL_BOUNCE: 0.5,
   BALL_POST_BOUNCE: 0.62,
   PLAYER_WALL_BOUNCE: 0.0,
   PLAYER_POST_BOUNCE: 0.3,
 
-  KICK_REACH: 33,
-  KICK_STRENGTH: 2.8,
+  KICK_REACH: 31.5,
+  KICK_STRENGTH: 2.68,
   KICK_FLASH_TICKS: 18,
   /** Enough time for celebration particles + instant broadcast goal replay */
   GOAL_CELEBRATION_SEC: 3.6,

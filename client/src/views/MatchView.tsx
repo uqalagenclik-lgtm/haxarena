@@ -300,7 +300,7 @@ export function MatchView({
           <GameCanvas
             socket={socket}
             stadiumSize={room.config.stadiumSize}
-            stadiumTheme={room.config.stadiumTheme || 'classic_day'}
+            stadiumTheme={room.config.stadiumTheme || 'night_arena'}
             localPlayerId={localPlayerId}
             cameraZoom={cameraZoom}
             redClub={room.config.redClub}
@@ -664,7 +664,7 @@ export function MatchView({
                       </select>
 
                       <select
-                        value={room.config.stadiumTheme || 'classic_day'}
+                        value={room.config.stadiumTheme || 'night_arena'}
                         onChange={(e) =>
                           socket.emit('room:updateConfig', {
                             stadiumTheme: e.target.value as StadiumThemeId,

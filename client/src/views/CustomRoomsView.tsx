@@ -59,32 +59,6 @@ function checkUserRoomEligibility(user: UserProfile, tier?: PublicSkillTier): bo
   return rankIdx >= spec.minRankIndex && rankIdx <= spec.maxRankIndex;
 }
 
-const THEME_ACCENTS: Record<
-  StadiumThemeId,
-  { accent: string; bgFrom: string; stripeColor: string }
-> = {
-  classic_day: {
-    accent: '#22c55e',
-    bgFrom: '#10261c',
-    stripeColor: 'rgba(34, 197, 94, 0.08)',
-  },
-  night_arena: {
-    accent: '#38bdf8',
-    bgFrom: '#0c1e2e',
-    stripeColor: 'rgba(56, 189, 248, 0.08)',
-  },
-  futsal_court: {
-    accent: '#f59e0b',
-    bgFrom: '#291c0e',
-    stripeColor: 'rgba(245, 158, 11, 0.08)',
-  },
-  snow_pitch: {
-    accent: '#93c5fd',
-    bgFrom: '#162231',
-    stripeColor: 'rgba(147, 197, 253, 0.09)',
-  },
-};
-
 function TeamSlotDots({
   maxPerTeam,
   humanCount,
@@ -144,9 +118,7 @@ function RoomCard({
   eligible: boolean;
   onJoin: (room: RoomSummary) => void;
 }) {
-  const palette = THEME_ACCENTS[room.stadiumTheme] ?? THEME_ACCENTS.classic_day;
   const tierSpec = room.skillTier ? PUBLIC_SKILL_TIERS[room.skillTier] : null;
-  const cardAccent = tierSpec ? tierSpec.color : palette.accent;
   const isLive = room.phase !== 'WAITING';
   const hasHumanSpot = room.playerCount < room.maxTotalPlayers;
   const isRankedLive = room.mode === 'RANKED_3V3' || room.mode === 'RANKED_5V5';
@@ -156,27 +128,7 @@ function RoomCard({
     (room.autoPlay ? hasHumanSpot : room.phase === 'WAITING' && hasHumanSpot);
 
   return (
-    <div
-      className="group relative overflow-hidden rounded-2xl border border-slate-800/90 bg-[#0c1322] p-4 sm:p-5 transition hover:border-white/20 shadow-xl"
-      style={{
-        backgroundImage: `linear-gradient(145deg, ${palette.bgFrom} 0%, #0b1120 62%, #080d17 100%)`,
-      }}
-    >
-      {/* Subtle diagonal stadium stripe overlay */}
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{
-          backgroundImage: `repeating-linear-gradient(125deg, ${palette.stripeColor} 0px, ${palette.stripeColor} 18px, transparent 18px, transparent 36px)`,
-        }}
-      />
-      {/* Top metallic hairline */}
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] opacity-90"
-        style={{
-          background: `linear-gradient(90deg, transparent, ${cardAccent}, transparent)`,
-        }}
-      />
-
+    <div className="group relative overflow-hidden rounded-2xl border border-[#1a3a2c] bg-[#0e261c] p-4 sm:p-5 transition hover:border-emerald-400/45 shadow-lg">
       <div className="relative flex flex-col justify-between gap-4 h-full">
         {/* Top Row: Badges + Title + Live Status */}
         <div className="flex items-start justify-between gap-3">
@@ -246,8 +198,8 @@ function RoomCard({
               <span>•</span>
               <span>{STADIUMS[room.stadiumSize].label}</span>
               <span>•</span>
-              <span style={{ color: palette.accent }}>
-                {STADIUM_THEMES[room.stadiumTheme]?.name || 'Klasik'}
+              <span className="text-slate-300">
+                {STADIUM_THEMES[room.stadiumTheme]?.name || 'Gece Arenası'}
               </span>
             </div>
           </div>
@@ -357,7 +309,7 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
   const [password, setPassword] = useState('');
   const [maxPlayersPerTeam, setMaxPlayersPerTeam] = useState<1 | 2 | 3 | 5>(3);
   const [stadiumSize, setStadiumSize] = useState<StadiumSize>('big');
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('classic_day');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
   const [scoreLimit, setScoreLimit] = useState(3);
   const [timeLimitSec, setTimeLimitSec] = useState(180);
   const [mode, setMode] = useState<'CUSTOM' | 'CVC'>('CUSTOM');

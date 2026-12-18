@@ -37,8 +37,6 @@ const GAME_KEYS = new Set([
   'Space',
   'KeyX',
   'KeyZ',
-  'ShiftLeft',
-  'ShiftRight',
 ]);
 
 const QUICK_CHAT_KEY_MAP: Record<string, QuickChatId> = {
@@ -125,7 +123,7 @@ export function GameCanvas({
         left: k.has('ArrowLeft') || k.has('KeyA'),
         right: k.has('ArrowRight') || k.has('KeyD'),
         kick: k.has('Space') || k.has('KeyX') || k.has('KeyZ'),
-        sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
+        sprint: false,
       };
     };
 

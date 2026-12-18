@@ -499,30 +499,16 @@ export class PhysicsEngine {
 
       const isMoving = ix !== 0 || iy !== 0;
 
-      // Sprint & Stamina logic
-      if (p.staminaExhausted && p.stamina >= PHYSICS.STAMINA_MIN_TO_RESUME) {
-        p.staminaExhausted = false;
-      }
-
-      const canSprint = Boolean(p.input.sprint) && isMoving && !p.staminaExhausted && p.stamina > 1;
-      if (canSprint) {
-        p.sprinting = true;
-        p.stamina = Math.max(0, p.stamina - PHYSICS.STAMINA_DRAIN_PER_TICK);
-        if (p.stamina <= 0.5) {
-          p.staminaExhausted = true;
-          p.sprinting = false;
-        }
-      } else {
-        p.sprinting = false;
-        p.stamina = Math.min(PHYSICS.STAMINA_MAX, p.stamina + PHYSICS.STAMINA_REGEN_PER_TICK);
-      }
+      // Consistent skill-based movement (Turbo / Shift sprint disabled)
+      p.sprinting = false;
+      p.stamina = PHYSICS.STAMINA_MAX;
+      p.staminaExhausted = false;
 
       if (isMoving) {
         const len = Math.hypot(ix, iy);
         ix /= len;
         iy /= len;
-        const baseAccel = p.kickArmed ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
-        const accel = p.sprinting ? baseAccel * PHYSICS.PLAYER_SPRINT_ACCEL_MULT : baseAccel;
+        const accel = p.kickArmed ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
         p.vx += ix * accel;
         p.vy += iy * accel;
       }
@@ -530,9 +516,7 @@ export class PhysicsEngine {
       p.vx *= PHYSICS.PLAYER_DAMPING;
       p.vy *= PHYSICS.PLAYER_DAMPING;
 
-      const maxSpeed = p.sprinting
-        ? PHYSICS.PLAYER_MAX_SPEED * PHYSICS.PLAYER_SPRINT_MAX_MULT
-        : PHYSICS.PLAYER_MAX_SPEED;
+      const maxSpeed = PHYSICS.PLAYER_MAX_SPEED;
       const speed = Math.hypot(p.vx, p.vy);
       if (speed > maxSpeed) {
         const scale = maxSpeed / speed;
@@ -642,23 +626,20 @@ export class PhysicsEngine {
 
         this.checkSaveBeforeTouch(p);
 
-        const totalInvMass = PHYSICS.PLAYER_INV_MASS + PHYSICS.BALL_INV_MASS;
-        p.x -= nx * overlap * (PHYSICS.PLAYER_INV_MASS / totalInvMass);
-        p.y -= ny * overlap * (PHYSICS.PLAYER_INV_MASS / totalInvMass);
-        this.ball.x += nx * overlap * (PHYSICS.BALL_INV_MASS / totalInvMass);
-        this.ball.y += ny * overlap * (PHYSICS.BALL_INV_MASS / totalInvMass);
+        // Clean cushioned ball-player collision:
+        // - Zero knockback to player (ball never pushes you backward)
+        // - Zero tangential drag (glides smoothly when maneuvering around the ball)
+        // - Soft bounce (0.22) softens incoming ball cleanly without sticking
+        this.ball.x += nx * overlap;
+        this.ball.y += ny * overlap;
 
         const rvx = this.ball.vx - p.vx;
         const rvy = this.ball.vy - p.vy;
         const velAlongNormal = rvx * nx + rvy * ny;
         if (velAlongNormal < 0) {
-          const jImp = (-(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velAlongNormal) / totalInvMass;
-          const impX = jImp * nx;
-          const impY = jImp * ny;
-          p.vx -= impX * PHYSICS.PLAYER_INV_MASS;
-          p.vy -= impY * PHYSICS.PLAYER_INV_MASS;
-          this.ball.vx += impX * PHYSICS.BALL_INV_MASS;
-          this.ball.vy += impY * PHYSICS.BALL_INV_MASS;
+          const jImp = -(1 + PHYSICS.PLAYER_BALL_BOUNCE) * velAlongNormal;
+          this.ball.vx += jImp * nx;
+          this.ball.vy += jImp * ny;
         }
 
         this.recordBallTouch(p);

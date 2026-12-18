@@ -100,7 +100,7 @@ export function TournamentView({
   const [name, setName] = useState(`${user.username} Kupası`);
   const [format, setFormat] = useState<'1V1' | '3V3'>('1V1');
   const [maxPlayers, setMaxPlayers] = useState<4 | 8>(8);
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('classic_day');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
   const [scoreLimit, setScoreLimit] = useState(3);
   const [timeLimitSec, setTimeLimitSec] = useState(150);
 

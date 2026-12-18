@@ -14,6 +14,7 @@ import {
   type KickEffectId,
   type ServerToClientEvents,
   type SystemAnnouncementDTO,
+  type WhisperMessage,
 } from '@haxarena/shared';
 import { verifyToken } from '../lib/auth';
 import { prisma } from '../lib/prisma';
@@ -51,8 +52,19 @@ export function setupSocketServer(
   const onlineUsers = new Set<string>();
   const userSockets = new Map<string, Set<string>>();
   const globalChatHistory: GlobalChatMessage[] = [];
+  const whisperHistory = new Map<string, WhisperMessage[]>();
   const lastGlobalChatAt = new Map<string, number>();
   const MAX_GLOBAL_HISTORY = 80;
+  const MAX_WHISPER_HISTORY = 100;
+
+  const pushWhisperForUser = (userId: string, msg: WhisperMessage) => {
+    const arr = whisperHistory.get(userId) ?? [];
+    arr.push(msg);
+    if (arr.length > MAX_WHISPER_HISTORY) {
+      arr.splice(0, arr.length - MAX_WHISPER_HISTORY);
+    }
+    whisperHistory.set(userId, arr);
+  };
 
   const disconnectUser = (userId: string, reason: string): void => {
     const ids = userSockets.get(userId);
@@ -599,6 +611,108 @@ export function setupSocketServer(
       } catch (err) {
         console.error('Global chat error:', err);
         cb?.({ ok: false, error: 'Mesaj gönderilemedi.' });
+      }
+    });
+
+    // Private 1-on-1 Whisper (DM) system
+    socket.on('whisper:history', (cb) => {
+      if (typeof cb !== 'function') return;
+      if (!identity.userId) {
+        cb([]);
+        return;
+      }
+      cb(whisperHistory.get(identity.userId) ?? []);
+    });
+
+    socket.on('whisper:send', async (payload, cb) => {
+      try {
+        if (!identity.userId) {
+          cb?.({ ok: false, error: 'Özel mesaj göndermek için giriş yapmalısın.' });
+          return;
+        }
+        const targetName = String(payload?.toUsername || '').trim();
+        const content = String(payload?.content || '')
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 240);
+        if (!targetName || !content) {
+          cb?.({ ok: false, error: 'Oyuncu adı ve mesaj gerekli.' });
+          return;
+        }
+
+        const [sender, cosmetics, allCandidates] = await Promise.all([
+          prisma.user.findUnique({
+            where: { id: identity.userId },
+            include: { club: true },
+          }),
+          seasonService.getEquippedCosmetics(identity.userId),
+          prisma.user.findMany({
+            select: { id: true, username: true },
+          }),
+        ]);
+
+        if (!sender) {
+          cb?.({ ok: false, error: 'Kullanıcı bulunamadı.' });
+          return;
+        }
+        if (sender.mutedUntil && sender.mutedUntil.getTime() > Date.now()) {
+          const mins = Math.max(1, Math.ceil((sender.mutedUntil.getTime() - Date.now()) / 60000));
+          cb?.({ ok: false, error: `Sohbetten susturuldun (${mins} dk kaldı).` });
+          return;
+        }
+
+        const recipient = allCandidates.find(
+          (u) => u.username.toLowerCase() === targetName.toLowerCase()
+        );
+        if (!recipient) {
+          cb?.({ ok: false, error: `"${targetName}" adlı oyuncu bulunamadı.` });
+          return;
+        }
+        if (recipient.id === sender.id) {
+          cb?.({ ok: false, error: 'Kendine özel mesaj gönderemezsin.' });
+          return;
+        }
+
+        const msg: WhisperMessage = {
+          id: crypto.randomUUID(),
+          fromUserId: sender.id,
+          fromUsername: sender.username,
+          fromAvatarColor: sender.avatarColor,
+          fromJerseyNumber: sender.jerseyNumber,
+          fromAvatarEmblem: (sender.avatarEmblem as AvatarEmblemId) || 'number',
+          fromClubTag: sender.club?.tag ?? null,
+          fromClubPrimaryColor: sender.club?.primaryColor ?? null,
+          fromEquippedFrame: cosmetics.equippedFrame,
+          fromEquippedFrameKey: cosmetics.equippedFrameKey,
+          fromEquippedNameColor: cosmetics.equippedNameColor,
+          fromEquippedNameKey: cosmetics.equippedNameKey,
+          toUserId: recipient.id,
+          toUsername: recipient.username,
+          content,
+          createdAt: new Date().toISOString(),
+        };
+
+        pushWhisperForUser(sender.id, msg);
+        pushWhisperForUser(recipient.id, msg);
+
+        // Emit strictly to sender & recipient sockets only
+        const senderSocks = userSockets.get(sender.id);
+        if (senderSocks) {
+          for (const sid of senderSocks) {
+            io.sockets.sockets.get(sid)?.emit('whisper:message', msg);
+          }
+        }
+        const recipSocks = userSockets.get(recipient.id);
+        if (recipSocks) {
+          for (const sid of recipSocks) {
+            io.sockets.sockets.get(sid)?.emit('whisper:message', msg);
+          }
+        }
+
+        cb?.({ ok: true, message: msg });
+      } catch (err) {
+        console.error('Whisper error:', err);
+        cb?.({ ok: false, error: 'Özel mesaj gönderilemedi.' });
       }
     });
 

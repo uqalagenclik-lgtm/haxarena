@@ -61,10 +61,10 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/60 p-3 border border-slate-800/80">
-                <div className="text-xs text-slate-400 mb-1.5">Hızlı Koşu (Sprint / Dayanıklılık)</div>
+                <div className="text-xs text-slate-400 mb-1.5">Ana Menü Serbest Saha</div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <kbd className="rounded bg-slate-800 px-2 py-1 text-xs font-mono text-white border border-slate-700">Shift</kbd>
-                  <span className="text-xs text-slate-400">Dayanıklılık barı doluyken geçici hız patlaması sağlar.</span>
+                  <kbd className="rounded bg-slate-800 px-2 py-1 text-xs font-mono text-white border border-slate-700">Esc</kbd>
+                  <span className="text-xs text-slate-400">Ana menüde menüyü gizleyip hemen sahada top sürmeye başla.</span>
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/60 p-3 border border-slate-800/80">
@@ -114,9 +114,6 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
               </li>
               <li>
                 <strong className="text-white">Kale Direkleri:</strong> Yuvarlak beyaz kale direkleri gerçekçi sekme fiziğine sahiptir; sert şutlar direkten dönebilir.
-              </li>
-              <li>
-                <strong className="text-white">Sprint & Dayanıklılık:</strong> <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-white">Shift</kbd> tuşuyla kısa süreli hızlanma yapabilirsin; oyuncunun altındaki yay barı dayanıklılığını gösterir.
               </li>
               <li>
                 <strong className="text-white">Gol Tekrarı & Efektler:</strong> Her golden sonra konfeti/havai fişek kutlaması ve hemen ardından otomatik ağır çekim <strong>Gol Tekrarı</strong> oynatılır. Profilinden şut efektini ve gol sevincini özelleştirebilirsin.

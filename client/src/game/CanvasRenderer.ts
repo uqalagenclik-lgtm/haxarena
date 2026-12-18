@@ -425,23 +425,6 @@ export class CanvasRenderer {
       }
 
       for (const p of snap.players) {
-        if (p.sprinting && Math.random() < 0.32) {
-          this.particles.push({
-            x: p.x - p.vx * 5 + (Math.random() - 0.5) * 6,
-            y: p.y - p.vy * 5 + (Math.random() - 0.5) * 6,
-            vx: -p.vx * 0.35,
-            vy: -p.vy * 0.35,
-            size: 2.6 + Math.random() * 1.4,
-            color: theme === 'snow_pitch' ? '#e0f2fe' : 'rgba(241, 245, 249, 0.7)',
-            alpha: 0.65,
-            life: 0,
-            maxLife: 12,
-            shape: 'circle',
-            rotation: 0,
-            vRot: 0,
-          });
-        }
-
         // Progressive blazing fire/spark particles emanating from the burning disc & in-disc cup!
         if (p.championStreak >= 5) {
           const streak = p.championStreak;
@@ -539,12 +522,12 @@ export class CanvasRenderer {
 
     ctx.save();
 
-    // 1. Full-bleed seamless stadium apron (just like Haxball — clean, bright, uncluttered!)
+    // 1. Full-bleed seamless stadium apron (deep eye-friendly dark night pitch by default)
     const apronColors: Record<StadiumThemeId, string> = {
-      classic_day: '#5c7c52', // Iconic crisp Haxball sage-green full surround
-      night_arena: '#0d221c',
-      futsal_court: '#4a2e19',
-      snow_pitch: '#4a6b7c',
+      classic_day: '#4d6a45',
+      night_arena: '#091512',
+      futsal_court: '#3d2514',
+      snow_pitch: '#3c5766',
     };
     ctx.fillStyle = apronColors[stadiumTheme];
     ctx.fillRect(0, 0, width, height);
@@ -633,15 +616,15 @@ export class CanvasRenderer {
     } else {
       const stripeCount = 12;
       const stripeW = (pw * 2) / stripeCount;
-      const stripeA = stadiumTheme === 'night_arena' ? '#174c35' : '#6b95a3';
-      const stripeB = stadiumTheme === 'night_arena' ? '#13402d' : '#5e8896';
+      const stripeA = stadiumTheme === 'night_arena' ? '#103123' : '#587c8a';
+      const stripeB = stadiumTheme === 'night_arena' ? '#0d291d' : '#4e717f';
       for (let i = 0; i < stripeCount; i++) {
         ctx.fillStyle = i % 2 === 0 ? stripeA : stripeB;
         ctx.fillRect(-pw + i * stripeW, -ph, stripeW + 0.5, ph * 2);
       }
     }
 
-    // Night arena corner floodlights
+    // Subtle soft night arena corner floodlights (easy on the eyes)
     if (stadiumTheme === 'night_arena') {
       const corners = [
         [-pw, -ph],
@@ -651,7 +634,7 @@ export class CanvasRenderer {
       ];
       for (const [cx, cy] of corners) {
         const light = ctx.createRadialGradient(cx, cy, 10, cx, cy, pw * 0.72);
-        light.addColorStop(0, 'rgba(186, 230, 253, 0.16)');
+        light.addColorStop(0, 'rgba(186, 230, 253, 0.07)');
         light.addColorStop(1, 'rgba(186, 230, 253, 0)');
         ctx.fillStyle = light;
         ctx.fillRect(-pw, -ph, pw * 2, ph * 2);
@@ -659,13 +642,13 @@ export class CanvasRenderer {
     }
     ctx.restore();
 
-    // 4. Crisp High-Contrast Pitch Lines (thick & unmistakable!)
+    // 4. Crisp High-Contrast Pitch Lines (soft off-white so it never strains eyes)
     const lineColor =
       stadiumTheme === 'classic_day'
-        ? '#cbe0c3'
+        ? '#c3d9bc'
         : stadiumTheme === 'futsal_court'
-          ? 'rgba(255, 251, 235, 0.9)'
-          : 'rgba(241, 245, 249, 0.84)';
+          ? 'rgba(255, 251, 235, 0.82)'
+          : 'rgba(220, 238, 229, 0.72)';
 
     ctx.strokeStyle = lineColor;
     ctx.lineWidth = 3.2;
@@ -920,9 +903,7 @@ export class CanvasRenderer {
 
     // Crisp Haxball-style local player indicator ring
     if (isLocal) {
-      ctx.strokeStyle = p.sprinting
-        ? 'rgba(250, 204, 21, 0.85)'
-        : 'rgba(255, 255, 255, 0.42)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r + 7.5, 0, Math.PI * 2);
@@ -971,24 +952,6 @@ export class CanvasRenderer {
       ctx.fillText(String(p.jerseyNumber ?? 10), p.x + 0.7, p.y + 1.1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(String(p.jerseyNumber ?? 10), p.x, p.y + 0.5);
-    }
-
-    // Compact stamina arc under disc ONLY when draining/recovering
-    if (p.stamina < 98) {
-      const pct = Math.max(0, Math.min(1, p.stamina / PHYSICS.STAMINA_MAX));
-      const startAng = Math.PI * 0.2;
-      const endAng = Math.PI * 0.8;
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r + 4.5, startAng, endAng);
-      ctx.stroke();
-
-      ctx.strokeStyle = pct > 0.3 ? '#4ade80' : '#fb923c';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r + 4.5, startAng, startAng + (endAng - startAng) * pct);
-      ctx.stroke();
     }
 
     // Crisp Player Label: [TAG] Username

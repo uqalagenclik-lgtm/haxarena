@@ -354,6 +354,25 @@ export interface GlobalChatMessage {
   createdAt: string;
 }
 
+export interface WhisperMessage {
+  id: string;
+  fromUserId: string;
+  fromUsername: string;
+  fromAvatarColor: string;
+  fromJerseyNumber: number;
+  fromAvatarEmblem: AvatarEmblemId;
+  fromClubTag: string | null;
+  fromClubPrimaryColor: string | null;
+  fromEquippedFrame: string | null;
+  fromEquippedFrameKey: string | null;
+  fromEquippedNameColor: string | null;
+  fromEquippedNameKey: string | null;
+  toUserId: string;
+  toUsername: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface RoomConfig {
   name: string;
   hasPassword: boolean;
@@ -883,6 +902,11 @@ export interface ClientToServerEvents {
     content: string,
     cb?: (res: { ok: boolean; error?: string }) => void
   ) => void;
+  'whisper:history': (cb: (messages: WhisperMessage[]) => void) => void;
+  'whisper:send': (
+    payload: { toUsername: string; content: string },
+    cb?: (res: { ok: boolean; error?: string; message?: WhisperMessage }) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -904,6 +928,7 @@ export interface ServerToClientEvents {
   'club:message': (msg: ClubChatMessage) => void;
   'globalChat:message': (msg: GlobalChatMessage) => void;
   'globalChat:online': (onlineCount: number) => void;
+  'whisper:message': (msg: WhisperMessage) => void;
   'system:announcement': (announcement: SystemAnnouncementDTO) => void;
   'account:banned': (reason: string) => void;
   'profile:updated': (profile: UserProfile) => void;

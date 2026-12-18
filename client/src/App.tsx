@@ -3,7 +3,6 @@ import {
   HelpCircle,
   LogOut,
   Megaphone,
-  MessageSquare,
   Wifi,
   Loader2,
   Palette,
@@ -26,6 +25,7 @@ import {
   type SystemAnnouncementDTO,
   type TournamentSummary,
   type UserProfile,
+  type WhisperMessage,
 } from '@haxarena/shared';
 import { api, getAuthToken, setAuthToken } from './services/api';
 import { connectSocket, disconnectSocket, type TypedSocket } from './services/socket';
@@ -41,7 +41,6 @@ import { AdminView } from './views/AdminView';
 import { MatchView } from './views/MatchView';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { FriendsPartyModal } from './components/FriendsPartyModal';
-import { GlobalChatDrawer } from './components/GlobalChatDrawer';
 import { RankBadge } from './components/RankBadge';
 import { ChampionCupBadge } from './components/ChampionCupBadge';
 
@@ -76,24 +75,16 @@ export default function App() {
   const [incomingFriendReqs, setIncomingFriendReqs] = useState(0);
 
   const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const [homeMenuHidden, setHomeMenuHidden] = useState(false);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [systemAnnouncement, setSystemAnnouncement] = useState<SystemAnnouncementDTO | null>(null);
 
-  // Global Lobby Chat state
-  const [globalChatOpen, setGlobalChatOpen] = useState(false);
+  // Global Lobby Chat & Whisper state (rendered in HomeView right-side 3-tab panel)
   const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>([]);
-  const [globalUnread, setGlobalUnread] = useState(0);
+  const [whisperMessages, setWhisperMessages] = useState<WhisperMessage[]>([]);
   const [onlineCount, setOnlineCount] = useState(1);
-  const globalChatOpenRef = useRef(false);
 
   const pingIntervalRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    globalChatOpenRef.current = globalChatOpen;
-    if (globalChatOpen) {
-      setGlobalUnread(0);
-    }
-  }, [globalChatOpen]);
 
   const refreshFriendCounts = async () => {
     try {
@@ -158,13 +149,14 @@ export default function App() {
 
     s.on('globalChat:message', (msg) => {
       setGlobalMessages((prev) => [...prev.slice(-79), msg]);
-      if (!globalChatOpenRef.current) {
-        setGlobalUnread((n) => Math.min(99, n + 1));
-      }
     });
 
     s.on('globalChat:online', (count) => {
       setOnlineCount(count);
+    });
+
+    s.on('whisper:message', (msg) => {
+      setWhisperMessages((prev) => [...prev.slice(-99), msg]);
     });
 
     s.on('system:announcement', (ann) => {
@@ -202,6 +194,9 @@ export default function App() {
       s.emit('globalChat:history', (res) => {
         setGlobalMessages(res.messages);
         setOnlineCount(res.onlineCount);
+      });
+      s.emit('whisper:history', (msgs) => {
+        setWhisperMessages(msgs);
       });
       if (authPayload.token) {
         void refreshFriendCounts();
@@ -370,9 +365,12 @@ export default function App() {
   const pingColor =
     pingMs < 60 ? 'text-emerald-400' : pingMs < 120 ? 'text-amber-400' : 'text-red-400';
 
+  const isPureHomePitch = activeTab === 'home' && homeMenuHidden;
+
   return (
     <div className="h-screen flex flex-col bg-[#080d17] text-slate-100 overflow-hidden">
-      {/* SLEEK HORIZONTAL TOP GAME BAR */}
+      {/* SLEEK HORIZONTAL TOP GAME BAR (hidden completely when ESC pure-play mode is active on Home) */}
+      {!isPureHomePitch && (
       <header className="shrink-0 z-30 border-b border-white/10 bg-[#0b111f]/95 backdrop-blur-xl">
         <div className="flex h-14 items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-6 h-full overflow-x-auto">
@@ -480,9 +478,10 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
 
       {/* SYSTEM ANNOUNCEMENT BANNER */}
-      {systemAnnouncement && (
+      {!isPureHomePitch && systemAnnouncement && (
         <div className="shrink-0 z-30 flex items-center justify-between gap-3 border-b border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-amber-500/20 px-4 sm:px-6 py-2 text-xs text-amber-100">
           <div className="flex items-center gap-2 min-w-0">
             <Megaphone className="h-4 w-4 text-amber-300 shrink-0" />
@@ -545,8 +544,25 @@ export default function App() {
             queueStatus={queueStatus}
             rooms={rooms}
             tournaments={tournaments}
-            onNavigate={(tab) => setActiveTab(tab)}
-            onEnteredRoom={(room) => setActiveRoom(room)}
+            globalMessages={globalMessages}
+            whisperMessages={whisperMessages}
+            onlineCount={onlineCount}
+            menuHidden={homeMenuHidden}
+            onToggleMenuHidden={() => setHomeMenuHidden((v) => !v)}
+            onNavigate={(tab) => {
+              setHomeMenuHidden(false);
+              setActiveTab(tab);
+            }}
+            onEnteredRoom={(room) => {
+              setHomeMenuHidden(false);
+              setActiveRoom(room);
+            }}
+            onInspectPlayer={(username) => {
+              setHomeMenuHidden(false);
+              setInspectUsername(username);
+              setProfileSubTab('overview');
+              setActiveTab('profile');
+            }}
             onRequireLogin={handleLogout}
           />
         </main>
@@ -629,7 +645,8 @@ export default function App() {
         </main>
       )}
 
-      {/* BALLISTIK-INSPIRED BOTTOM PARTY & SOCIAL BAR */}
+      {/* BALLISTIK-INSPIRED BOTTOM PARTY & SOCIAL BAR (hidden completely in ESC pure-play mode) */}
+      {!isPureHomePitch && (
       <footer className="shrink-0 z-30 flex items-center justify-between gap-3 border-t border-white/10 bg-[#0a101d]/95 px-4 sm:px-6 h-11 text-xs text-slate-300">
         <div className="flex items-center gap-3 overflow-x-auto">
           {/* PARTİ SLOT */}
@@ -721,27 +738,7 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-3.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setGlobalChatOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold transition ${
-              globalChatOpen
-                ? 'bg-amber-400/15 text-amber-300'
-                : 'text-slate-200 hover:text-white'
-            }`}
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-amber-400" />
-            <span>Sohbet</span>
-            {globalUnread > 0 && !globalChatOpen && (
-              <span className="rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-black text-slate-950">
-                {globalUnread}
-              </span>
-            )}
-          </button>
-
-          <span className="text-slate-700">|</span>
-
+        <div className="flex items-center gap-4 shrink-0">
           <button
             type="button"
             onClick={() => setHowToPlayOpen(true)}
@@ -757,20 +754,7 @@ export default function App() {
           </div>
         </div>
       </footer>
-
-      <GlobalChatDrawer
-        open={globalChatOpen}
-        socket={socket}
-        messages={globalMessages}
-        onlineCount={onlineCount}
-        onClose={() => setGlobalChatOpen(false)}
-        onInspectPlayer={(username) => {
-          setGlobalChatOpen(false);
-          setInspectUsername(username);
-          setProfileSubTab('overview');
-          setActiveTab('profile');
-        }}
-      />
+      )}
 
       <FriendsPartyModal
         open={socialModalOpen}

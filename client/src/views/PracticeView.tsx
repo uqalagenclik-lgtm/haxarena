@@ -16,7 +16,7 @@ interface PracticeViewProps {
 
 export function PracticeView({ socket, onEnteredRoom }: PracticeViewProps) {
   const [stadiumSize, setStadiumSize] = useState<StadiumSize>('classic');
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('classic_day');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
   const [starting, setStarting] = useState<string | null>(null);
 
   const launch = (practiceType: 'FREE' | 'BOT_1V1' | 'BOT_2V2' | 'BOT_3V3' | 'BOT_5V5') => {
