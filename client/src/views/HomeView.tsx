@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   ChevronsRight,
   LayoutGrid,
   Loader2,
@@ -9,11 +7,12 @@ import {
   Trophy,
   Users,
   DoorOpen,
+  Shield,
 } from 'lucide-react';
 import {
-  KICK_EFFECTS,
   PHYSICS,
   STADIUMS,
+  type ClubSummary,
   type GlobalChatMessage,
   type KickEffectId,
   type PartyState,
@@ -26,6 +25,7 @@ import {
   type WhisperMessage,
 } from '@haxarena/shared';
 import type { TypedSocket } from '../services/socket';
+import { api } from '../services/api';
 import { drawChampionDiscAura, drawInDiscChampionCup } from '../game/championCupCanvas';
 import { soundEngine } from '../audio/SoundEngine';
 import {
@@ -33,7 +33,6 @@ import {
   ProfileAvatarFrame,
   ProfileBannerBackdrop,
   StyledPlayerName,
-  StyledTitlePlate,
 } from '../components/ProfileCosmetics';
 import { ChampionCupBadge } from '../components/ChampionCupBadge';
 import { RankBadge } from '../components/RankBadge';
@@ -138,6 +137,7 @@ interface HomeViewProps {
   onEnteredRoom: (room: RoomState) => void;
   onInspectPlayer: (username: string) => void;
   onRequireLogin: () => void;
+  whisperTargetRequest?: { username: string; nonce: number } | null;
 }
 
 export function HomeView({
@@ -145,28 +145,42 @@ export function HomeView({
   user,
   party,
   queueStatus,
-  rooms,
-  tournaments,
+  rooms: _rooms,
+  tournaments: _tournaments,
   globalMessages,
   whisperMessages,
   onlineCount,
   menuHidden,
   onToggleMenuHidden,
   onNavigate,
-  onEnteredRoom,
+  onEnteredRoom: _onEnteredRoom,
   onInspectPlayer,
   onRequireLogin,
+  whisperTargetRequest,
 }: HomeViewProps) {
   const [selectedMode, setSelectedMode] = useState<PlayModeId>(
     user.isGuest ? 'CUSTOM' : 'RANKED_3V3'
   );
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [liveIdx, setLiveIdx] = useState(0);
+  const [topClubs, setTopClubs] = useState<ClubSummary[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const menuVisibleRef = useRef(!menuHidden);
   const modeMenuOpenRef = useRef(false);
   const toggleMenuRef = useRef(onToggleMenuHidden);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .getClubLeaderboard()
+      .then((res) => {
+        if (alive) setTopClubs(res.leaderboard.slice(0, 10));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     menuVisibleRef.current = !menuHidden;
@@ -192,9 +206,6 @@ export function HomeView({
   }, [partySize, selectedMode]);
 
   const activeMode = PLAY_MODES.find((m) => m.id === selectedMode) ?? PLAY_MODES[0];
-  const safeLiveIdx = rooms.length > 0 ? liveIdx % rooms.length : 0;
-  const featuredRoom = rooms[safeLiveIdx] ?? null;
-  const openTournaments = tournaments.filter((t) => t.status !== 'FINISHED').length;
 
   const handlePlayClick = () => {
     setActionError(null);
@@ -224,20 +235,6 @@ export function HomeView({
     }
 
     onNavigate('rooms');
-  };
-
-  const handleJoinFeatured = (room: RoomSummary) => {
-    if (room.hasPassword) {
-      onNavigate('rooms');
-      return;
-    }
-    socket.emit('room:join', { roomIdOrCode: room.id }, (res) => {
-      if (res.ok && res.room) {
-        onEnteredRoom(res.room);
-      } else {
-        setActionError(res.error || 'Odaya katılınamadı.');
-      }
-    });
   };
 
   // LIVE PLAYABLE NIGHT STADIUM FREEPLAY RIGHT ON THE MAIN MENU (ONLY YOU & THE BALL — ESC TOGGLES MENU!)
@@ -288,7 +285,6 @@ export function HomeView({
       maxLife: number;
     }> = [];
 
-    const kickColor = KICK_COLORS[user.kickEffect] || '#ffffff';
     const jerseyColor = user.club?.primaryColor || '#e5534b';
     const hasActiveChampion =
       user.championStreak > 0 &&
@@ -446,20 +442,6 @@ export function HomeView({
           player.kickArmed = false;
           player.kickFlash = PHYSICS.KICK_FLASH_TICKS;
           soundEngine.play('kick');
-          for (let i = 0; i < 12; i++) {
-            const ang = Math.random() * Math.PI * 2;
-            const spd = 0.8 + Math.random() * 2.4;
-            sparks.push({
-              x: ball.x,
-              y: ball.y,
-              vx: Math.cos(ang) * spd,
-              vy: Math.sin(ang) * spd,
-              r: 1.6 + Math.random() * 1.8,
-              color: kickColor,
-              life: 0,
-              maxLife: 20,
-            });
-          }
         }
       }
 
@@ -791,7 +773,7 @@ export function HomeView({
       ctx.fill();
 
       ctx.strokeStyle =
-        player.kickFlash > 0 ? kickColor : player.kickArmed ? '#ffffff' : '#0f172a';
+        player.kickFlash > 0 || player.kickArmed ? '#ffffff' : '#0f172a';
       ctx.lineWidth = player.kickArmed || player.kickFlash > 0 ? 3.4 : 2.8;
       ctx.beginPath();
       ctx.arc(player.x, player.y, pR, 0, Math.PI * 2);
@@ -868,7 +850,6 @@ export function HomeView({
     user.championUntil,
   ]);
 
-  const equippedKick = KICK_EFFECTS.find((k) => k.id === user.kickEffect) ?? KICK_EFFECTS[0];
   const displayModeForBadge: RankedMode =
     selectedMode === 'RANKED_5V5' ? 'RANKED_5V5' : 'RANKED_3V3';
   const activeModeRating = user.modeRatings?.find((r) => r.mode === displayModeForBadge);
@@ -883,9 +864,10 @@ export function HomeView({
         <div className="relative z-10 flex justify-between gap-4 h-full p-5 sm:p-7 pointer-events-none">
           {/* LEFT COLUMN: PLAYER CARD (TOP) + PLAY STACK (BOTTOM) */}
           <div className="flex flex-col justify-between h-full min-w-0">
-            {/* Top-Left: Rich Esports Player Banner Chip */}
+            {/* Top-Left: Clean Player Card (ONLY Avatar, Nick & Rank!) */}
             <div
-              className="pointer-events-auto relative overflow-hidden flex items-center gap-3.5 rounded-2xl border px-4 py-3 backdrop-blur-md shadow-2xl w-fit max-w-[320px]"
+              onClick={() => onNavigate('profile')}
+              className="pointer-events-auto cursor-pointer relative overflow-hidden flex items-center gap-3.5 rounded-2xl border px-4 py-3 backdrop-blur-md shadow-2xl w-fit max-w-[300px] hover:brightness-110 transition"
               style={{ borderColor: getBannerBorderColor(user.profileBanner) }}
             >
               <ProfileBannerBackdrop bannerId={user.profileBanner} compact />
@@ -897,6 +879,7 @@ export function HomeView({
                   jerseyNumber={user.jerseyNumber}
                   jerseyBg={user.club?.primaryColor || '#e5534b'}
                   size={50}
+                  championStreak={user.championStreak}
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -909,38 +892,19 @@ export function HomeView({
                     <ChampionCupBadge
                       streak={user.championStreak}
                       championUntil={user.championUntil}
-                      showRemaining
                     />
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    {user.club && (
-                      <span
-                        className="rounded px-1.5 py-0.5 text-[10px] font-black tracking-wide border bg-slate-950/80 text-white"
-                        style={{ borderColor: `${user.club.primaryColor}88` }}
-                      >
-                        {user.club.tag}
-                      </span>
-                    )}
-                    {user.equippedTitle && (
-                      <StyledTitlePlate title={user.equippedTitle} accentColor="#facc15" />
-                    )}
-                  </div>
-                  <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-300 font-mono">
+                  <div className="mt-1.5 flex items-center text-[11px] text-slate-300 font-mono">
                     {user.isGuest ? (
                       <span>Misafir</span>
                     ) : (
-                      <>
-                        <RankBadge
-                          rankIndex={activeModeRating?.rankIndex}
-                          rp={activeModeRating?.rp}
-                          championMmr={activeModeRating?.championMmr}
-                          mmr={user.mmr}
-                          size="sm"
-                        />
-                        <span className="text-slate-300/80">
-                          {displayModeForBadge === 'RANKED_5V5' ? '5v5' : '3v3'} • {equippedKick.name}
-                        </span>
-                      </>
+                      <RankBadge
+                        rankIndex={activeModeRating?.rankIndex}
+                        rp={activeModeRating?.rp}
+                        championMmr={activeModeRating?.championMmr}
+                        mmr={user.mmr}
+                        size="sm"
+                      />
                     )}
                   </div>
                 </div>
@@ -1060,85 +1024,81 @@ export function HomeView({
             </div>
           </div>
 
-          {/* RIGHT COLUMN: COMPACT LIVE MATCHES + OPEN-BY-DEFAULT 3-TAB RIGHT CHAT */}
-          <div className="hidden md:flex flex-col items-end justify-between gap-3 h-full">
-            {/* Top-Right: Compact Canlı Maçlar Widget */}
+          {/* RIGHT COLUMN: TOP 10 CLUBS + OPEN-BY-DEFAULT 3-TAB RIGHT CHAT */}
+          <div className="hidden md:flex flex-col items-end justify-between gap-3 h-full min-h-0">
+            {/* Top-Right: Top 10 Kulüpler Widget */}
             <div className="pointer-events-auto w-[340px] max-w-full rounded-2xl border border-white/10 bg-[#0c1322]/90 p-3 backdrop-blur-md shadow-2xl shrink-0">
               <div className="flex items-center justify-between text-[11px] mb-2">
-                <div className="flex items-center gap-1.5 font-bold tracking-wide text-slate-200">
-                  <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-                  CANLI MAÇLAR
+                <div className="flex items-center gap-1.5 font-extrabold tracking-wide text-amber-300">
+                  <Shield className="h-3.5 w-3.5 text-amber-400" />
+                  TOP 10 KULÜPLER
                 </div>
-                {rooms.length > 0 && (
-                  <div className="flex items-center gap-1 text-slate-400 font-mono">
-                    <button
-                      type="button"
-                      onClick={() => setLiveIdx((i) => (i - 1 + rooms.length) % rooms.length)}
-                      className="rounded p-0.5 hover:bg-slate-800 hover:text-white"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <span>
-                      {safeLiveIdx + 1}/{rooms.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setLiveIdx((i) => (i + 1) % rooms.length)}
-                      className="rounded p-0.5 hover:bg-slate-800 hover:text-white"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('clubs')}
+                  className="text-[10px] font-bold text-slate-400 hover:text-amber-300 transition"
+                >
+                  Tümünü Gör →
+                </button>
               </div>
 
-              {featuredRoom ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-white truncate">{featuredRoom.name}</div>
-                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-                      <span className="text-red-400 font-bold">{featuredRoom.redScore}</span> -{' '}
-                      <span className="text-blue-400 font-bold">{featuredRoom.blueScore}</span> •{' '}
-                      <span className="text-emerald-400">
-                        {featuredRoom.playerCount}/{featuredRoom.maxTotalPlayers}
-                      </span>
-                    </div>
-                  </div>
+              {topClubs.length === 0 ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 text-xs">
+                  <span className="text-slate-400">Henüz kayıtlı kulüp yok</span>
                   <button
                     type="button"
-                    onClick={() => handleJoinFeatured(featuredRoom)}
-                    className="shrink-0 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300 transition"
+                    onClick={() => onNavigate('clubs')}
+                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-slate-700"
                   >
-                    {featuredRoom.phase === 'WAITING' ||
-                    (featuredRoom.autoPlay && featuredRoom.playerCount < featuredRoom.maxTotalPlayers)
-                      ? 'OYNA'
-                      : 'İZLE'}
+                    Kulüp Kur
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 text-xs">
-                  <span className="text-slate-400">Şu an aktif oda yok</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('rooms')}
-                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-slate-700"
-                  >
-                    Oda Kur
-                  </button>
+                <div className="max-h-[168px] overflow-y-auto pr-0.5 space-y-1">
+                  {topClubs.map((club, idx) => (
+                    <button
+                      key={club.id}
+                      type="button"
+                      onClick={() => onNavigate('clubs')}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 hover:bg-slate-900/90 border border-slate-800/80 px-2.5 py-1.5 text-left transition"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-4 text-center font-mono text-[10px] font-black shrink-0 ${
+                            idx === 0
+                              ? 'text-amber-300'
+                              : idx === 1
+                                ? 'text-slate-200'
+                                : idx === 2
+                                  ? 'text-orange-400'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: club.primaryColor }}
+                        />
+                        <span className="text-[10px] font-black text-amber-300/90 shrink-0">
+                          [{club.tag}]
+                        </span>
+                        <span className="text-[11px] font-bold text-white truncate">
+                          {club.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                        {club.trophies > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-amber-300 font-bold">
+                            <Trophy className="h-2.5 w-2.5" />
+                            {club.trophies}
+                          </span>
+                        )}
+                        <span className="text-emerald-300 font-bold">{club.points}p</span>
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              {openTournaments > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('tournament')}
-                  className="mt-2 w-full flex items-center justify-between rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Trophy className="h-3.5 w-3.5" /> {openTournaments} Aktif Turnuva
-                  </span>
-                  <span>Gör →</span>
-                </button>
               )}
             </div>
 
@@ -1150,6 +1110,7 @@ export function HomeView({
               whisperMessages={whisperMessages}
               onlineCount={onlineCount}
               onInspectPlayer={onInspectPlayer}
+              whisperTargetRequest={whisperTargetRequest}
             />
           </div>
         </div>

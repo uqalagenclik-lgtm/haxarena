@@ -11,6 +11,7 @@ import {
   LogOut,
   UserX,
   KeyRound,
+  MessageSquare,
 } from 'lucide-react';
 import type {
   FriendDTO,
@@ -30,6 +31,7 @@ interface FriendsPartyModalProps {
   onClose: () => void;
   onPartyChanged: (party: PartyState | null) => void;
   onFriendsCountChange?: (onlineCount: number, incomingCount: number) => void;
+  onMessageFriend?: (username: string) => void;
 }
 
 export function FriendsPartyModal({
@@ -41,6 +43,7 @@ export function FriendsPartyModal({
   onClose,
   onPartyChanged,
   onFriendsCountChange,
+  onMessageFriend,
 }: FriendsPartyModalProps) {
   const [tab, setTab] = useState<'friends' | 'party'>(initialTab);
   const [friends, setFriends] = useState<FriendDTO[]>([]);
@@ -351,6 +354,17 @@ export function FriendsPartyModal({
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {onMessageFriend && (
+                              <button
+                                type="button"
+                                onClick={() => onMessageFriend(f.username)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 px-2.5 py-1 font-bold text-sky-300 hover:bg-sky-500 hover:text-slate-950 transition"
+                                title="Özel Mesaj Gönder"
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                                Mesaj
+                              </button>
+                            )}
                             {f.status === 'ONLINE' && (
                               <button
                                 type="button"

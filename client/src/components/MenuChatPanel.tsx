@@ -20,6 +20,7 @@ interface MenuChatPanelProps {
   whisperMessages: WhisperMessage[];
   onlineCount: number;
   onInspectPlayer: (username: string) => void;
+  whisperTargetRequest?: { username: string; nonce: number } | null;
 }
 
 export function MenuChatPanel({
@@ -29,6 +30,7 @@ export function MenuChatPanel({
   whisperMessages,
   onlineCount,
   onInspectPlayer,
+  whisperTargetRequest,
 }: MenuChatPanelProps) {
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<ChatTab>('world');
@@ -53,6 +55,17 @@ export function MenuChatPanel({
   const prevWorldLen = useRef(globalMessages.length);
   const prevWhisperLen = useRef(whisperMessages.length);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // External open-DM request (e.g., from Friends modal "Mesaj" button)
+  useEffect(() => {
+    if (!whisperTargetRequest?.username) return;
+    setOpen(true);
+    setTab('whisper');
+    setWhisperTarget(whisperTargetRequest.username);
+    setErr(null);
+    setTimeout(() => inputRef.current?.focus(), 40);
+  }, [whisperTargetRequest?.username, whisperTargetRequest?.nonce]);
 
   useEffect(() => {
     openRef.current = open;
@@ -556,6 +569,7 @@ export function MenuChatPanel({
         className="flex items-center gap-1.5 border-t border-white/10 bg-slate-950/80 p-2"
       >
         <input
+          ref={inputRef}
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}

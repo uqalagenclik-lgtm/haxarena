@@ -110,7 +110,7 @@ export class TournamentManager {
     this.roomManager = roomManager;
 
     this.roomManager.setTournamentMatchCallback((ev) => {
-      void this.handleMatchFinished(ev);
+      return this.handleMatchFinished(ev);
     });
 
     this.ensureScheduledTournaments();

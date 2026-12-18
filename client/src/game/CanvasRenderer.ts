@@ -4,7 +4,7 @@ import {
   type ClubBadge,
   type GameSnapshot,
   type GoalCelebrationId,
-  type KickEffectId,
+  type InputState,
   type PlayerEntitySnapshot,
   type StadiumSize,
   type StadiumThemeId,
@@ -54,14 +54,6 @@ interface SnowFlake {
   drift: number;
 }
 
-const KICK_EFFECT_COLORS: Record<KickEffectId, string[]> = {
-  classic: ['#ffffff', '#e2e8f0'],
-  flame: ['#f97316', '#ef4444', '#facc15'],
-  electric: ['#38bdf8', '#22d3ee', '#e0f2fe'],
-  emerald: ['#10b981', '#34d399', '#a7f3d0'],
-  gold: ['#facc15', '#fde047', '#fef08a'],
-};
-
 export class CanvasRenderer {
   private buffer: BufferedSnapshot[] = [];
   private avgIntervalMs = 17;
@@ -92,6 +84,35 @@ export class CanvasRenderer {
     string,
     { text: string; team: 'RED' | 'BLUE'; createdAt: number; expiresAt: number }
   >();
+
+  // 0ms Client-Side Prediction state for local player (instant HaxBall feel on online servers!)
+  private localInput: InputState = {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    kick: false,
+    sprint: false,
+  };
+  private localCanControl = false;
+  private pred = {
+    initialized: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    lastNow: 0,
+    accMs: 0,
+    lastSnapTick: -1,
+  };
+
+  public setLocalInput(input: InputState, canControl: boolean): void {
+    this.localInput = input;
+    this.localCanControl = canControl;
+    if (!canControl) {
+      this.pred.initialized = false;
+    }
+  }
 
   constructor() {
     for (let i = 0; i < 70; i++) {
@@ -163,6 +184,9 @@ export class CanvasRenderer {
     this.quickChatBubbles.clear();
     this.avgIntervalMs = 17;
     this.lastReceivedAt = 0;
+    this.pred.initialized = false;
+    this.pred.lastSnapTick = -1;
+    this.pred.accMs = 0;
     this.shakeIntensity = 0;
     this.goalFlashAlpha = 0;
     this.camX = 0;
@@ -181,36 +205,8 @@ export class CanvasRenderer {
 
   private spawnImpact(imp: VisualImpactEvent): void {
     if (imp.type === 'kick') {
-      const palette = KICK_EFFECT_COLORS[imp.effect || 'classic'];
-      const count = imp.effect === 'classic' ? 8 : 16;
-      for (let i = 0; i < count; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 1.1 + Math.random() * 3.4;
-        this.particles.push({
-          x: imp.x,
-          y: imp.y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd,
-          size: imp.effect === 'electric' ? 2.5 : 2 + Math.random() * 2.8,
-          color: palette[i % palette.length],
-          alpha: 1,
-          life: 0,
-          maxLife: 16 + Math.random() * 14,
-          shape: imp.effect === 'electric' ? 'spark' : 'circle',
-          rotation: ang,
-          vRot: (Math.random() - 0.5) * 0.2,
-        });
-      }
-      this.shockwaves.push({
-        x: imp.x,
-        y: imp.y,
-        radius: 10,
-        maxRadius: imp.effect === 'classic' ? 32 : 44,
-        color: palette[0],
-        lineWidth: imp.effect === 'classic' ? 2.4 : 3.4,
-        life: 0,
-        maxLife: 14,
-      });
+      // Ball kick VFX removed for clean classic HaxBall readability
+      return;
     } else if (imp.type === 'post') {
       this.shakeIntensity = Math.max(this.shakeIntensity, 5 * (imp.intensity || 1));
       for (let i = 0; i < 18; i++) {
@@ -367,7 +363,7 @@ export class CanvasRenderer {
     if (this.buffer.length === 0) return null;
     if (this.buffer.length === 1) return this.buffer[0].snapshot;
 
-    const interpDelayMs = Math.min(48, Math.max(15, this.avgIntervalMs * 1.1));
+    const interpDelayMs = Math.min(34, Math.max(12, this.avgIntervalMs * 1.0));
     const renderTime = performance.now() - interpDelayMs;
 
     let a = this.buffer[0];
@@ -416,12 +412,8 @@ export class CanvasRenderer {
     }
 
     if (snap) {
-      const bSpeed = Math.hypot(snap.ball.vx, snap.ball.vy);
-      if (bSpeed > 1.8) {
-        this.ballTrail.push({ x: snap.ball.x, y: snap.ball.y });
-        if (this.ballTrail.length > 10) this.ballTrail.shift();
-      } else if (this.ballTrail.length > 0) {
-        this.ballTrail.shift();
+      if (this.ballTrail.length > 0) {
+        this.ballTrail.length = 0;
       }
 
       for (const p of snap.players) {
@@ -503,6 +495,172 @@ export class CanvasRenderer {
     }
   }
 
+  private stepLocalPrediction(
+    liveLatest: GameSnapshot,
+    serverMe: PlayerEntitySnapshot,
+    stadiumSize: StadiumSize
+  ): { x: number; y: number; vx: number; vy: number } {
+    const now = performance.now();
+    const stadium = STADIUMS[stadiumSize];
+    const r = PHYSICS.PLAYER_RADIUS;
+    const postR = PHYSICS.POST_RADIUS;
+    const {
+      pitchHalfWidth: pw,
+      goalHalfHeight: gh,
+      outerHalfWidth: ow,
+      outerHalfHeight: oh,
+      centerCircleRadius: ccr,
+    } = stadium;
+
+    if (!this.pred.initialized) {
+      this.pred.initialized = true;
+      this.pred.x = serverMe.x;
+      this.pred.y = serverMe.y;
+      this.pred.vx = serverMe.vx;
+      this.pred.vy = serverMe.vy;
+      this.pred.lastNow = now;
+      this.pred.accMs = 0;
+      this.pred.lastSnapTick = liveLatest.tick;
+      return this.pred;
+    }
+
+    // Reconcile smoothly whenever a newer authoritative snapshot arrives
+    if (liveLatest.tick !== this.pred.lastSnapTick) {
+      this.pred.lastSnapTick = liveLatest.tick;
+      const errDist = Math.hypot(serverMe.x - this.pred.x, serverMe.y - this.pred.y);
+      if (errDist > 52) {
+        // Hard snap on kickoff / goal reset / respawn
+        this.pred.x = serverMe.x;
+        this.pred.y = serverMe.y;
+        this.pred.vx = serverMe.vx;
+        this.pred.vy = serverMe.vy;
+      } else {
+        // Smooth blend absorbs collisions/blocks without rubberbanding
+        const blendPos = errDist > 18 ? 0.28 : 0.16;
+        const blendVel = errDist > 18 ? 0.3 : 0.2;
+        this.pred.x += (serverMe.x - this.pred.x) * blendPos;
+        this.pred.y += (serverMe.y - this.pred.y) * blendPos;
+        this.pred.vx += (serverMe.vx - this.pred.vx) * blendVel;
+        this.pred.vy += (serverMe.vy - this.pred.vy) * blendVel;
+      }
+    }
+
+    const dt = Math.min(48, Math.max(0, now - this.pred.lastNow));
+    this.pred.lastNow = now;
+    this.pred.accMs += dt;
+
+    const posts = [
+      { x: -pw, y: -gh },
+      { x: -pw, y: gh },
+      { x: pw, y: -gh },
+      { x: pw, y: gh },
+    ];
+
+    let ix = 0;
+    let iy = 0;
+    if (this.localInput.left) ix -= 1;
+    if (this.localInput.right) ix += 1;
+    if (this.localInput.up) iy -= 1;
+    if (this.localInput.down) iy += 1;
+    if (ix !== 0 || iy !== 0) {
+      const len = Math.hypot(ix, iy);
+      ix /= len;
+      iy /= len;
+    }
+
+    const accel = this.localInput.kick ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+
+    while (this.pred.accMs >= PHYSICS.TICK_MS) {
+      this.pred.accMs -= PHYSICS.TICK_MS;
+
+      if (ix !== 0 || iy !== 0) {
+        this.pred.vx += ix * accel;
+        this.pred.vy += iy * accel;
+      }
+      this.pred.vx *= PHYSICS.PLAYER_DAMPING;
+      this.pred.vy *= PHYSICS.PLAYER_DAMPING;
+      const spd = Math.hypot(this.pred.vx, this.pred.vy);
+      if (spd > PHYSICS.PLAYER_MAX_SPEED) {
+        this.pred.vx = (this.pred.vx / spd) * PHYSICS.PLAYER_MAX_SPEED;
+        this.pred.vy = (this.pred.vy / spd) * PHYSICS.PLAYER_MAX_SPEED;
+      }
+      this.pred.x += this.pred.vx;
+      this.pred.y += this.pred.vy;
+
+      // Goalposts
+      const minPPost = r + postR;
+      for (const post of posts) {
+        const pdx = this.pred.x - post.x;
+        const pdy = this.pred.y - post.y;
+        const pDist = Math.hypot(pdx, pdy);
+        if (pDist > 0.0001 && pDist < minPPost) {
+          const nx = pdx / pDist;
+          const ny = pdy / pDist;
+          this.pred.x = post.x + nx * minPPost;
+          this.pred.y = post.y + ny * minPPost;
+          const vn = this.pred.vx * nx + this.pred.vy * ny;
+          if (vn < 0) {
+            this.pred.vx -= (1 + PHYSICS.PLAYER_POST_BOUNCE) * vn * nx;
+            this.pred.vy -= (1 + PHYSICS.PLAYER_POST_BOUNCE) * vn * ny;
+          }
+        }
+      }
+
+      // Outer stadium bounds
+      if (this.pred.x < -ow + r) {
+        this.pred.x = -ow + r;
+        if (this.pred.vx < 0) this.pred.vx = 0;
+      } else if (this.pred.x > ow - r) {
+        this.pred.x = ow - r;
+        if (this.pred.vx > 0) this.pred.vx = 0;
+      }
+      if (this.pred.y < -oh + r) {
+        this.pred.y = -oh + r;
+        if (this.pred.vy < 0) this.pred.vy = 0;
+      } else if (this.pred.y > oh - r) {
+        this.pred.y = oh - r;
+        if (this.pred.vy > 0) this.pred.vy = 0;
+      }
+
+      // Kickoff barrier
+      if (liveLatest.phase === 'KICKOFF' && !liveLatest.kickoffTouched && liveLatest.kickoffTeam) {
+        const isOwner = serverMe.team === liveLatest.kickoffTeam;
+        if (!isOwner) {
+          if (serverMe.team === 'RED' && this.pred.x > -r) {
+            this.pred.x = -r;
+            if (this.pred.vx > 0) this.pred.vx = 0;
+          } else if (serverMe.team === 'BLUE' && this.pred.x < r) {
+            this.pred.x = r;
+            if (this.pred.vx < 0) this.pred.vx = 0;
+          }
+          const dc = Math.hypot(this.pred.x, this.pred.y);
+          const minC = ccr + r;
+          if (dc < minC) {
+            const nx = dc > 0.001 ? this.pred.x / dc : serverMe.team === 'RED' ? -1 : 1;
+            const ny = dc > 0.001 ? this.pred.y / dc : 0;
+            this.pred.x = nx * minC;
+            this.pred.y = ny * minC;
+            if (serverMe.team === 'RED' && this.pred.x > -r) this.pred.x = -r;
+            if (serverMe.team === 'BLUE' && this.pred.x < r) this.pred.x = r;
+          }
+        } else {
+          const dc = Math.hypot(this.pred.x, this.pred.y);
+          if (dc > ccr - r) {
+            if (serverMe.team === 'RED' && this.pred.x > -r) {
+              this.pred.x = -r;
+              if (this.pred.vx > 0) this.pred.vx = 0;
+            } else if (serverMe.team === 'BLUE' && this.pred.x < r) {
+              this.pred.x = r;
+              if (this.pred.vx < 0) this.pred.vx = 0;
+            }
+          }
+        }
+      }
+    }
+
+    return this.pred;
+  }
+
   public render(
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -515,8 +673,44 @@ export class CanvasRenderer {
     blueClub?: ClubBadge | null
   ): void {
     const stadium = STADIUMS[stadiumSize];
-    const { snap, isReplay } = this.getDisplaySnapshot();
+    const { snap: rawSnap, isReplay } = this.getDisplaySnapshot();
     const liveLatest = this.buffer[this.buffer.length - 1]?.snapshot ?? null;
+
+    // Apply 0ms Client-Side Prediction for local player during live play
+    let snap = rawSnap;
+    if (
+      !isReplay &&
+      rawSnap &&
+      liveLatest &&
+      localPlayerId &&
+      this.localCanControl &&
+      liveLatest.phase !== 'FINISHED' &&
+      liveLatest.phase !== 'GOAL_SCORED'
+    ) {
+      const serverMe = liveLatest.players.find((p) => p.id === localPlayerId);
+      if (serverMe) {
+        const predicted = this.stepLocalPrediction(liveLatest, serverMe, stadiumSize);
+        snap = {
+          ...rawSnap,
+          players: rawSnap.players.map((p) =>
+            p.id === localPlayerId
+              ? {
+                  ...p,
+                  x: predicted.x,
+                  y: predicted.y,
+                  vx: predicted.vx,
+                  vy: predicted.vy,
+                  kickActive: p.kickActive || this.localInput.kick,
+                }
+              : p
+          ),
+        };
+      } else {
+        this.pred.initialized = false;
+      }
+    } else if (liveLatest?.phase === 'GOAL_SCORED' || liveLatest?.phase === 'FINISHED') {
+      this.pred.initialized = false;
+    }
 
     this.stepVfx(snap, stadiumTheme);
 
@@ -934,8 +1128,7 @@ export class CanvasRenderer {
     ctx.fill();
 
     // Crisp thick outer border (pure white when kicking, solid crisp black normally!)
-    const kickColor = KICK_EFFECT_COLORS[p.kickEffect || 'classic'][0];
-    ctx.strokeStyle = p.kickFlash ? kickColor : p.kickActive ? '#ffffff' : '#0f172a';
+    ctx.strokeStyle = p.kickFlash || p.kickActive ? '#ffffff' : '#0f172a';
     ctx.lineWidth = p.kickActive || p.kickFlash ? 3.4 : 2.8;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);

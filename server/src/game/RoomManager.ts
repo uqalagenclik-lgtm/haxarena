@@ -109,7 +109,7 @@ export class RoomManager {
     winnerTeam: Team;
     redScore: number;
     blueScore: number;
-  }) => void;
+  }) => Promise<void> | void;
 
   private quickChatCooldown = new Map<string, number>();
 
@@ -237,7 +237,7 @@ export class RoomManager {
       winnerTeam: Team;
       redScore: number;
       blueScore: number;
-    }) => void
+    }) => Promise<void> | void
   ): void {
     this.onTournamentMatchEnded = cb;
   }
@@ -1544,7 +1544,7 @@ export class RoomManager {
       room.config.tournamentMatchId &&
       this.onTournamentMatchEnded
     ) {
-      this.onTournamentMatchEnded({
+      await this.onTournamentMatchEnded({
         tournamentId: room.config.tournamentId,
         matchId: room.config.tournamentMatchId,
         winnerTeam,
@@ -1553,12 +1553,15 @@ export class RoomManager {
       });
     }
 
-    // Push updated profiles to connected registered players so HUD Rank badge & mode ratings update live!
+    // Push updated profiles to connected registered players so HUD Rank badge, Active Champion Cup & ratings update live!
     for (const slot of room.slots.values()) {
       if (slot.userId && slot.socketId) {
         const fullProfile = await buildFullUserProfile(slot.userId);
         if (fullProfile) {
           slot.mmr = fullProfile.mmr;
+          slot.championStreak = fullProfile.championStreak;
+          const simP = room.engine.players.get(slot.id);
+          if (simP) simP.championStreak = fullProfile.championStreak;
           this.io.to(slot.socketId).emit('profile:updated', fullProfile);
         }
       }

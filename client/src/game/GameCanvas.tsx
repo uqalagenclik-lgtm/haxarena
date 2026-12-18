@@ -128,8 +128,15 @@ export function GameCanvas({
     };
 
     const emitIfChanged = (force = false) => {
-      if (!canControl) return;
+      if (!canControl) {
+        rendererRef.current.setLocalInput(
+          { up: false, down: false, left: false, right: false, kick: false, sprint: false },
+          false
+        );
+        return;
+      }
       const next = computeInput();
+      rendererRef.current.setLocalInput(next, true);
       const prev = lastInputRef.current;
       if (
         force ||
@@ -144,6 +151,8 @@ export function GameCanvas({
         socket.emit('game:input', next);
       }
     };
+
+    emitIfChanged(false);
 
     const releaseAll = () => {
       if (keysRef.current.size > 0) {

@@ -591,6 +591,7 @@ export function ProfileView({
               jerseyNumber={activeNumber}
               jerseyBg={jerseyBg}
               size={94}
+              championStreak={profile.championStreak}
               badge={
                 profile.trophies > 0 ? (
                   <span

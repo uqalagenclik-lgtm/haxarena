@@ -70,7 +70,7 @@ export function MatchView({
     overtime: room.isOvertime,
   });
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
   const [chatFocusTrigger, setChatFocusTrigger] = useState(0);
   const [muted, setMuted] = useState(soundEngine.isMuted());
   const [matchSummary, setMatchSummary] = useState<MatchEndSummary | null>(null);

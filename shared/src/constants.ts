@@ -202,7 +202,7 @@ export const PHYSICS = {
   SNAPSHOT_RATE: 60,
 
   PLAYER_RADIUS: 15,
-  BALL_RADIUS: 10,
+  BALL_RADIUS: 8.6,
   POST_RADIUS: 8,
 
   // Exact 120 Hz mathematical equivalent of Original HaxBall Classic (60 Hz):
@@ -233,8 +233,8 @@ export const PHYSICS = {
   PLAYER_WALL_BOUNCE: 0.0,
   PLAYER_POST_BOUNCE: 0.5,
 
-  // Original HaxBall Classic kick: reach = 15 + 10 + 4 = 29, kickStrength = 5.0 @ 60Hz -> 2.5 @ 120Hz
-  KICK_REACH: 29.0,
+  // Original HaxBall Classic kick scaled cleanly to 8.6 ball: reach = 15 + 8.6 + 4 = 27.6, kickStrength = 2.5 @ 120Hz
+  KICK_REACH: 27.6,
   KICK_STRENGTH: 2.5,
   KICK_FLASH_TICKS: 18,
   /** Enough time for celebration particles + instant broadcast goal replay */

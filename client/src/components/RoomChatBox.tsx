@@ -47,11 +47,13 @@ export function RoomChatBox({
     const trimmed = text.trim();
     if (!trimmed) {
       inputRef.current?.blur();
+      onToggleOpen(false);
       return;
     }
     onSend(trimmed);
     setText('');
     inputRef.current?.blur();
+    onToggleOpen(false);
   };
 
   if (!isOpen) {
@@ -60,7 +62,7 @@ export function RoomChatBox({
         type="button"
         onClick={() => onToggleOpen(true)}
         className="fixed bottom-4 left-4 z-30 flex items-center justify-center h-11 w-11 rounded-full bg-slate-900/85 hover:bg-slate-800/95 border border-slate-700/80 text-slate-200 shadow-lg backdrop-blur transition"
-        title="Sohbeti Aç (T / Enter)"
+        title="Sohbeti Aç (Enter)"
         aria-label="Sohbeti Aç"
       >
         <MessageSquare className="h-5 w-5 text-emerald-400" />
@@ -151,6 +153,7 @@ export function RoomChatBox({
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.currentTarget.blur();
+              onToggleOpen(false);
             }
           }}
           maxLength={220}

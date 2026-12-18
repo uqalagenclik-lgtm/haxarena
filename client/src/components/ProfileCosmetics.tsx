@@ -468,6 +468,7 @@ export function ProfileAvatarFrame({
   jerseyBg,
   size = 92,
   badge,
+  championStreak = 0,
 }: {
   frameKey?: string | null;
   fallbackColor?: string | null;
@@ -476,9 +477,11 @@ export function ProfileAvatarFrame({
   jerseyBg: string;
   size?: number;
   badge?: React.ReactNode;
+  championStreak?: number;
 }) {
   const spec = resolveFrameSpec(frameKey, fallbackColor);
   const ringThickness = Math.max(4, Math.round(size * 0.085));
+  const hasActiveCup = championStreak > 0;
 
   return (
     <div
@@ -502,12 +505,14 @@ export function ProfileAvatarFrame({
         </svg>
       )}
 
-      {/* Outer Blazing Corona Aura for Inferno / GM / Champion */}
-      {spec?.isBlazing && (
+      {/* Outer Blazing Corona Aura for Inferno / GM / Champion or Active 24h Cup */}
+      {(spec?.isBlazing || hasActiveCup) && (
         <div
           className="pointer-events-none absolute -inset-1.5 rounded-full hax-flame-pulse"
           style={{
-            background: `radial-gradient(circle, transparent 58%, ${spec.glowColor} 78%, transparent 100%)`,
+            background: `radial-gradient(circle, transparent 58%, ${
+              hasActiveCup ? 'rgba(250, 204, 21, 0.85)' : spec!.glowColor
+            } 78%, transparent 100%)`,
           }}
         />
       )}
@@ -573,6 +578,30 @@ export function ProfileAvatarFrame({
             style={{ boxShadow: `0 0 6px 2px ${spec.accentHex}`, animationDelay: '0.6s' }}
           />
         </>
+      )}
+
+      {/* Active 24h Blazing Champion Cup Badge right on Avatar */}
+      {hasActiveCup && (
+        <div
+          className="pointer-events-none absolute -top-1.5 -right-1.5 z-30 flex items-center justify-center rounded-full border border-amber-200/90 bg-gradient-to-br from-amber-300 via-orange-500 to-red-600 shadow-[0_0_12px_rgba(250,204,21,0.95)]"
+          style={{
+            width: Math.max(20, Math.round(size * 0.34)),
+            height: Math.max(20, Math.round(size * 0.34)),
+          }}
+          title={`Aktif 24s Şampiyon Kupası (×${championStreak})`}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="text-slate-950"
+            style={{
+              width: Math.max(12, Math.round(size * 0.2)),
+              height: Math.max(12, Math.round(size * 0.2)),
+            }}
+            fill="currentColor"
+          >
+            <path d="M7 4h10v2h3a1 1 0 0 1 1 1v2a4 4 0 0 1-4 4h-.35A5.01 5.01 0 0 1 13 15.9V18h3v2H8v-2h3v-2.1A5.01 5.01 0 0 1 7.35 13H7a4 4 0 0 1-4-4V7a1 1 0 0 1 1-1h3V4zm-2 4v1a2 2 0 0 0 2 2V8H5zm14 0h-2v3a2 2 0 0 0 2-2V8z" />
+          </svg>
+        </div>
       )}
 
       {badge}

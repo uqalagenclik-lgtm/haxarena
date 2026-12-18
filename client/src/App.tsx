@@ -82,6 +82,7 @@ export default function App() {
   // Global Lobby Chat & Whisper state (rendered in HomeView right-side 3-tab panel)
   const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>([]);
   const [whisperMessages, setWhisperMessages] = useState<WhisperMessage[]>([]);
+  const [whisperRequest, setWhisperRequest] = useState<{ username: string; nonce: number } | null>(null);
   const [onlineCount, setOnlineCount] = useState(1);
 
   const pingIntervalRef = useRef<number | null>(null);
@@ -564,6 +565,7 @@ export default function App() {
               setActiveTab('profile');
             }}
             onRequireLogin={handleLogout}
+            whisperTargetRequest={whisperRequest}
           />
         </main>
       ) : (
@@ -767,6 +769,12 @@ export default function App() {
         onFriendsCountChange={(online, incoming) => {
           setFriendsOnlineCount(online);
           setIncomingFriendReqs(incoming);
+        }}
+        onMessageFriend={(username) => {
+          setSocialModalOpen(false);
+          setHomeMenuHidden(false);
+          setActiveTab('home');
+          setWhisperRequest({ username, nonce: Date.now() });
         }}
       />
 
