@@ -37,6 +37,7 @@ import {
 } from '@haxarena/shared';
 import { PhysicsEngine } from './PhysicsEngine';
 import { persistMatchResult, type ParticipantResultInput } from './MatchPersistence';
+import { progressionService } from './ProgressionService';
 import { presence } from '../lib/presence';
 import { buildFullUserProfile } from '../lib/serializers';
 
@@ -78,6 +79,7 @@ interface GameRoom {
   afkWarned: Set<string>;
   afkUserIds: Set<string>;
   spectatorQueue: string[];
+  teamLocked: boolean;
   winStreak: number;
   winStreakTeam: Team | null;
   nextMatchTimer?: NodeJS.Timeout;
@@ -98,6 +100,62 @@ function generateRoomCode(): string {
   return out;
 }
 
+const REALISTIC_BOT_NICKS: readonly string[] = [
+  'Kaan',
+  'Emre_10',
+  'Arda',
+  'Burak',
+  'Mert',
+  'Yusuf',
+  'Berkay',
+  'Efe',
+  'Selim',
+  'Baran',
+  'Oğuz',
+  'Furkan',
+  'Enes',
+  'Taha',
+  'Alper',
+  'Caner',
+  'Umut',
+  'Volkan',
+  'Kuzey',
+  'Sarp',
+  'Doruk',
+  'Yiğit',
+  'Atakan',
+  'Semih',
+  'Onur',
+  'Tolga',
+  'Batuhan',
+  'Bora',
+  'Sinan',
+  'Eren',
+  'Cem',
+  'Deniz',
+  'Ozan',
+  'Koray',
+  'Fırat',
+  'Gökhan',
+  'Kıvanç',
+  'Mertcan',
+  'Serkan',
+  'Rüzgar',
+  'Tuna',
+  'Alp',
+];
+
+const BOT_AVATAR_COLORS: readonly string[] = [
+  '#ef4444',
+  '#3b82f6',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ec4899',
+  '#f97316',
+];
+
 export class RoomManager {
   private rooms: Map<string, GameRoom> = new Map();
   private socketToRoom: Map<string, { roomId: string; slotId: string }> = new Map();
@@ -115,7 +173,6 @@ export class RoomManager {
 
   constructor(io: Server<ClientToServerEvents, ServerToClientEvents>) {
     this.io = io;
-    this.initOfficialPublicRooms();
   }
 
   private initOfficialPublicRooms(): void {
@@ -127,7 +184,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 3,
           stadiumSize: 'big',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 3,
           timeLimitSec: 180,
           mode: 'CUSTOM',
@@ -144,7 +201,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 5,
           stadiumSize: 'stadium',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 5,
           timeLimitSec: 240,
           mode: 'CUSTOM',
@@ -161,7 +218,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 3,
           stadiumSize: 'big',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 3,
           timeLimitSec: 180,
           mode: 'CUSTOM',
@@ -178,7 +235,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 3,
           stadiumSize: 'big',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 3,
           timeLimitSec: 180,
           mode: 'CUSTOM',
@@ -195,7 +252,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 3,
           stadiumSize: 'big',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 3,
           timeLimitSec: 180,
           mode: 'CUSTOM',
@@ -212,7 +269,7 @@ export class RoomManager {
           hasPassword: false,
           maxPlayersPerTeam: 3,
           stadiumSize: 'big',
-          stadiumTheme: 'night_arena',
+          stadiumTheme: 'street_cage',
           scoreLimit: 3,
           timeLimitSec: 180,
           mode: 'CUSTOM',
@@ -367,7 +424,7 @@ export class RoomManager {
       hasPassword: Boolean(payload.password && payload.password.trim().length > 0),
       maxPlayersPerTeam: payload.maxPlayersPerTeam,
       stadiumSize: payload.stadiumSize,
-      stadiumTheme: payload.stadiumTheme ?? 'night_arena',
+      stadiumTheme: payload.stadiumTheme ?? 'street_cage',
       scoreLimit: Math.max(0, Math.min(20, payload.scoreLimit)),
       timeLimitSec: Math.max(60, Math.min(900, payload.timeLimitSec)),
       mode,
@@ -381,6 +438,9 @@ export class RoomManager {
 
     const room = this.createRoomInstance(config, payload.password?.trim() || null);
     room.hostId = host.playerKey;
+
+    const initialHostTeam: SlotTeam =
+      mode === 'CUSTOM' && !config.autoPlay ? 'SPECTATOR' : 'RED';
 
     const slot: InternalSlot = {
       id: host.playerKey,
@@ -399,20 +459,27 @@ export class RoomManager {
       isGuest: host.isGuest,
       isBot: false,
       isHost: true,
-      team: 'RED',
+      team: initialHostTeam,
       connected: true,
     };
 
     room.slots.set(slot.id, slot);
-    this.syncSlotToEngine(room, slot);
+    if (initialHostTeam !== 'SPECTATOR') {
+      this.syncSlotToEngine(room, slot);
+    }
     this.bindSocketToRoom(host, room.id, slot.id);
 
-    // Bring party teammates into the same room & team automatically
+    // Bring party teammates into the same room (in Custom lobby, they wait in center Spectators for Host)
     for (const mate of partyMembers) {
       if (mate.playerKey === host.playerKey) continue;
       this.leaveCurrentRoom(mate.socketId);
       const redCount = this.countTeam(room, 'RED');
-      const mateTeam: SlotTeam = redCount < config.maxPlayersPerTeam ? 'RED' : 'SPECTATOR';
+      const mateTeam: SlotTeam =
+        mode === 'CUSTOM' && !config.autoPlay
+          ? 'SPECTATOR'
+          : redCount < config.maxPlayersPerTeam
+            ? 'RED'
+            : 'SPECTATOR';
       const mateSlot: InternalSlot = {
         id: mate.playerKey,
         socketId: mate.socketId,
@@ -484,7 +551,7 @@ export class RoomManager {
       hasPassword: false,
       maxPlayersPerTeam: maxPerTeam,
       stadiumSize,
-      stadiumTheme: payload.stadiumTheme ?? 'night_arena',
+      stadiumTheme: payload.stadiumTheme ?? 'street_cage',
       scoreLimit: isFree ? 0 : 3,
       timeLimitSec: isFree ? 0 : 180,
       mode: 'PRACTICE',
@@ -517,27 +584,27 @@ export class RoomManager {
     this.syncSlotToEngine(room, humanSlot);
 
     if (payload.practiceType === 'BOT_1V1') {
-      this.addBotToRoom(room, 'BLUE', 'Bot Rakip', '#3b82f6', 9);
+      this.spawnRealisticBot(room, 'BLUE', 9);
     } else if (payload.practiceType === 'BOT_2V2') {
-      this.addBotToRoom(room, 'RED', 'Bot Kaleci', '#f97316', 1);
-      this.addBotToRoom(room, 'BLUE', 'Bot Forvet', '#3b82f6', 9);
-      this.addBotToRoom(room, 'BLUE', 'Bot Defans', '#06b6d4', 4);
+      this.spawnRealisticBot(room, 'RED', 1);
+      this.spawnRealisticBot(room, 'BLUE', 9);
+      this.spawnRealisticBot(room, 'BLUE', 4);
     } else if (payload.practiceType === 'BOT_3V3') {
-      this.addBotToRoom(room, 'RED', 'Bot Orta', '#f97316', 8);
-      this.addBotToRoom(room, 'RED', 'Bot Kaleci', '#ef4444', 1);
-      this.addBotToRoom(room, 'BLUE', 'Bot Forvet', '#3b82f6', 9);
-      this.addBotToRoom(room, 'BLUE', 'Bot Kanat', '#6366f1', 7);
-      this.addBotToRoom(room, 'BLUE', 'Bot Kaleci', '#06b6d4', 1);
+      this.spawnRealisticBot(room, 'RED', 8);
+      this.spawnRealisticBot(room, 'RED', 1);
+      this.spawnRealisticBot(room, 'BLUE', 9);
+      this.spawnRealisticBot(room, 'BLUE', 7);
+      this.spawnRealisticBot(room, 'BLUE', 1);
     } else if (payload.practiceType === 'BOT_5V5') {
-      this.addBotToRoom(room, 'RED', 'Bot Kanat 1', '#f97316', 7);
-      this.addBotToRoom(room, 'RED', 'Bot Kanat 2', '#facc15', 11);
-      this.addBotToRoom(room, 'RED', 'Bot Defans', '#ef4444', 4);
-      this.addBotToRoom(room, 'RED', 'Bot Kaleci', '#dc2626', 1);
-      this.addBotToRoom(room, 'BLUE', 'Bot Forvet', '#3b82f6', 9);
-      this.addBotToRoom(room, 'BLUE', 'Bot Orta 1', '#6366f1', 8);
-      this.addBotToRoom(room, 'BLUE', 'Bot Orta 2', '#22d3ee', 10);
-      this.addBotToRoom(room, 'BLUE', 'Bot Defans', '#06b6d4', 5);
-      this.addBotToRoom(room, 'BLUE', 'Bot Kaleci', '#1d4ed8', 1);
+      this.spawnRealisticBot(room, 'RED', 7);
+      this.spawnRealisticBot(room, 'RED', 11);
+      this.spawnRealisticBot(room, 'RED', 4);
+      this.spawnRealisticBot(room, 'RED', 1);
+      this.spawnRealisticBot(room, 'BLUE', 9);
+      this.spawnRealisticBot(room, 'BLUE', 8);
+      this.spawnRealisticBot(room, 'BLUE', 10);
+      this.spawnRealisticBot(room, 'BLUE', 5);
+      this.spawnRealisticBot(room, 'BLUE', 1);
     }
 
     this.bindSocketToRoom(player, room.id, humanSlot.id);
@@ -630,6 +697,59 @@ export class RoomManager {
     return this.serializeRoomState(room);
   }
 
+  public rejoinTournamentPlayer(
+    player: ConnectedPlayerIdentity,
+    roomId: string,
+    team: Team
+  ): { ok: boolean; room?: RoomState; error?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, error: 'Turnuva maç odası artık aktif değil.' };
+    if (room.engine.phase === 'FINISHED') {
+      return { ok: false, error: 'Bu turnuva maçı sona erdi.' };
+    }
+
+    const currentRef = this.socketToRoom.get(player.socketId);
+    if (currentRef && currentRef.roomId !== roomId) {
+      this.leaveCurrentRoom(player.socketId);
+    }
+
+    const existing = room.slots.get(player.playerKey);
+    if (existing) {
+      existing.socketId = player.socketId;
+      existing.connected = true;
+      existing.team = team;
+      this.syncSlotToEngine(room, existing);
+      this.bindSocketToRoom(player, room.id, existing.id);
+    } else {
+      const slot: InternalSlot = {
+        id: player.playerKey,
+        socketId: player.socketId,
+        userId: player.userId,
+        username: player.username,
+        clubTag: player.club?.tag ?? null,
+        club: player.club,
+        avatarColor: player.avatarColor,
+        jerseyNumber: player.jerseyNumber,
+        kickEffect: player.kickEffect,
+        goalCelebration: player.goalCelebration,
+        championStreak: player.championStreak,
+        mmr: player.mmr,
+        rankIndex: player.rankIndex,
+        isGuest: false,
+        isBot: false,
+        isHost: false,
+        team,
+        connected: true,
+      };
+      room.slots.set(slot.id, slot);
+      this.syncSlotToEngine(room, slot);
+      this.bindSocketToRoom(player, room.id, slot.id);
+    }
+
+    this.emitRoomState(room);
+    return { ok: true, room: this.serializeRoomState(room) };
+  }
+
   public createRankedRoom(
     mode: RankedMode,
     redPlayers: ConnectedPlayerIdentity[],
@@ -648,7 +768,7 @@ export class RoomManager {
       hasPassword: false,
       maxPlayersPerTeam: maxPerTeam,
       stadiumSize,
-      stadiumTheme: 'night_arena',
+      stadiumTheme: 'street_cage',
       scoreLimit: mode === 'RANKED_5V5' ? 5 : 3,
       timeLimitSec: mode === 'RANKED_5V5' ? 240 : 180,
       mode,
@@ -777,11 +897,8 @@ export class RoomManager {
           initialTeam = 'BLUE';
         }
       } else {
-        if (redCount <= blueCount && redCount < target.config.maxPlayersPerTeam) {
-          initialTeam = 'RED';
-        } else if (blueCount < target.config.maxPlayersPerTeam) {
-          initialTeam = 'BLUE';
-        }
+        // Custom rooms keep joining players in the center Spectators waiting area so Host can assign them!
+        initialTeam = 'SPECTATOR';
       }
     }
 
@@ -853,9 +970,13 @@ export class RoomManager {
     const actorSlot = room.slots.get(ref.slotId);
     if (!actorSlot) return;
 
-    const slotIdToMove = targetPlayerId && room.hostId === actorSlot.id ? targetPlayerId : actorSlot.id;
+    const isHost = room.hostId === actorSlot.id;
+    if (!isHost && room.teamLocked) return;
+
+    const slotIdToMove = targetPlayerId && isHost ? targetPlayerId : actorSlot.id;
     const slot = room.slots.get(slotIdToMove);
-    if (!slot || slot.isBot) return;
+    if (!slot) return;
+    if (slot.isBot && !isHost) return;
 
     if (requestedTeam !== 'SPECTATOR') {
       const eligibility = this.checkSkillTierEligibility(slot, room.config.skillTier);
@@ -966,10 +1087,144 @@ export class RoomManager {
     const targetSlot = room.slots.get(targetPlayerId);
     if (!targetSlot) return;
 
+    if (targetSlot.isBot) {
+      room.slots.delete(targetSlot.id);
+      room.engine.removePlayer(targetSlot.id);
+      this.emitRoomState(room);
+      this.broadcastRoomList();
+      return;
+    }
+
     if (targetSlot.socketId) {
       this.io.to(targetSlot.socketId).emit('room:kicked', 'Oda kurucusu tarafından odadan çıkarıldınız.');
       this.leaveCurrentRoom(targetSlot.socketId);
     }
+  }
+
+  public handleHostAddBot(socketId: string, requestedTeam?: SlotTeam): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    if (room.config.mode !== 'CUSTOM') return;
+    if (room.slots.size >= 16) return;
+
+    const targetTeam: SlotTeam = requestedTeam ?? 'SPECTATOR';
+    if (
+      targetTeam !== 'SPECTATOR' &&
+      this.countTeam(room, targetTeam) >= room.config.maxPlayersPerTeam
+    ) {
+      this.spawnRealisticBot(room, 'SPECTATOR');
+    } else {
+      this.spawnRealisticBot(room, targetTeam);
+    }
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostRemoveBot(socketId: string, botId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    const slot = room.slots.get(botId);
+    if (!slot || !slot.isBot) return;
+
+    room.slots.delete(botId);
+    room.engine.removePlayer(botId);
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostAutoAssign(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
+
+    const specs = Array.from(room.slots.values()).filter((s) => s.team === 'SPECTATOR');
+    for (const s of specs) {
+      const redCount = this.countTeam(room, 'RED');
+      const blueCount = this.countTeam(room, 'BLUE');
+      const maxP = room.config.maxPlayersPerTeam;
+      if (redCount >= maxP && blueCount >= maxP) break;
+      const dest: Team = redCount <= blueCount ? 'RED' : 'BLUE';
+      s.team = dest;
+      this.syncSlotToEngine(room, s);
+    }
+
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostShuffleTeams(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
+
+    const all = Array.from(room.slots.values());
+    for (let i = all.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [all[i], all[j]] = [all[j], all[i]];
+    }
+
+    const maxP = room.config.maxPlayersPerTeam;
+    let redCount = 0;
+    let blueCount = 0;
+    for (const s of all) {
+      room.engine.removePlayer(s.id);
+      if (redCount <= blueCount && redCount < maxP) {
+        s.team = 'RED';
+        redCount++;
+        this.syncSlotToEngine(room, s);
+      } else if (blueCount < maxP) {
+        s.team = 'BLUE';
+        blueCount++;
+        this.syncSlotToEngine(room, s);
+      } else {
+        s.team = 'SPECTATOR';
+      }
+    }
+
+    this.sendSystemChat(room.id, 'Takımlar rastgele karıştırıldı.');
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostResetTeams(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
+
+    for (const s of room.slots.values()) {
+      s.team = 'SPECTATOR';
+      room.engine.removePlayer(s.id);
+    }
+
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostToggleTeamLock(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || room.hostId !== ref.slotId) return;
+    if (room.config.mode !== 'CUSTOM') return;
+
+    room.teamLocked = !room.teamLocked;
+    this.sendSystemChat(
+      room.id,
+      room.teamLocked
+        ? 'Takım seçimi kilitlendi — yalnızca oda kurucusu oyuncuları taşıyabilir.'
+        : 'Takım seçimi kilidi açıldı.'
+    );
+    this.emitRoomState(room);
   }
 
   public handleHostUpdateConfig(
@@ -1265,6 +1520,7 @@ export class RoomManager {
       afkWarned: new Set(),
       afkUserIds: new Set(),
       spectatorQueue: [],
+      teamLocked: false,
       winStreak: 0,
       winStreakTeam: null,
       pickPhase: null,
@@ -1438,6 +1694,7 @@ export class RoomManager {
     }
 
     let summary: MatchEndSummary;
+    let progressionNoticesByUser = new Map<string, import('@haxarena/shared').ProgressionUnlockNotice[]>();
     try {
       summary = await persistMatchResult({
         matchKey: `${room.id}:${room.engine.tick}`,
@@ -1456,6 +1713,17 @@ export class RoomManager {
         blueClubId: room.config.blueClub?.id ?? null,
         participants,
       });
+
+      if (room.config.mode !== 'PRACTICE' && participants.length > 0) {
+        progressionNoticesByUser = await progressionService.recordMatchProgress({
+          mode: room.config.mode,
+          redScore: room.engine.redScore,
+          blueScore: room.engine.blueScore,
+          winnerTeam,
+          isOvertime: room.engine.isOvertime,
+          participants,
+        });
+      }
     } catch (err) {
       console.error('Match persist error:', err);
       summary = {
@@ -1553,9 +1821,13 @@ export class RoomManager {
       });
     }
 
-    // Push updated profiles to connected registered players so HUD Rank badge, Active Champion Cup & ratings update live!
+    // Push updated profiles & progression unlock notifications to connected registered players!
     for (const slot of room.slots.values()) {
       if (slot.userId && slot.socketId) {
+        const notices = progressionNoticesByUser.get(slot.userId);
+        if (notices && notices.length > 0) {
+          this.io.to(slot.socketId).emit('progression:notify', notices);
+        }
         const fullProfile = await buildFullUserProfile(slot.userId);
         if (fullProfile) {
           slot.mmr = fullProfile.mmr;
@@ -2001,35 +2273,26 @@ export class RoomManager {
       currentTotal--;
     }
 
-    const rosterTemplates: Array<{ name: string; num: number; redColor: string; blueColor: string }> =
-      [
-        { name: 'Bot Kaleci', num: 1, redColor: '#dc2626', blueColor: '#1d4ed8' },
-        { name: 'Bot Defans', num: 4, redColor: '#ef4444', blueColor: '#06b6d4' },
-        { name: 'Bot Forvet', num: 9, redColor: '#f97316', blueColor: '#3b82f6' },
-        { name: 'Bot Kanat 1', num: 7, redColor: '#facc15', blueColor: '#6366f1' },
-        { name: 'Bot Kanat 2', num: 11, redColor: '#fb7185', blueColor: '#22d3ee' },
-      ];
-
-    const usedNames = new Set(
-      Array.from(room.slots.values())
-        .filter((s) => s.team === team && s.isBot)
-        .map((s) => s.username)
-    );
-
+    const preferredNums = [1, 4, 9, 7, 11];
+    let idx = 0;
     while (currentTotal < maxPerTeam) {
-      const tpl =
-        rosterTemplates.find((t) => !usedNames.has(t.name)) ??
-        rosterTemplates[currentTotal % rosterTemplates.length];
-      usedNames.add(tpl.name);
-      this.addBotToRoom(
-        room,
-        team,
-        tpl.name,
-        team === 'RED' ? tpl.redColor : tpl.blueColor,
-        tpl.num
-      );
+      this.spawnRealisticBot(room, team, preferredNums[idx % preferredNums.length]);
+      idx++;
       currentTotal++;
     }
+  }
+
+  private spawnRealisticBot(room: GameRoom, team: SlotTeam, preferredNum?: number): void {
+    const usedNames = new Set(Array.from(room.slots.values()).map((s) => s.username.toLowerCase()));
+    const available = REALISTIC_BOT_NICKS.filter((n) => !usedNames.has(n.toLowerCase()));
+    const baseNick =
+      available.length > 0
+        ? available[Math.floor(Math.random() * available.length)]
+        : `${REALISTIC_BOT_NICKS[Math.floor(Math.random() * REALISTIC_BOT_NICKS.length)]}${Math.floor(10 + Math.random() * 89)}`;
+
+    const color = BOT_AVATAR_COLORS[Math.floor(Math.random() * BOT_AVATAR_COLORS.length)];
+    const jerseyNum = preferredNum ?? Math.floor(1 + Math.random() * 98);
+    this.addBotToRoom(room, team, baseNick, color, jerseyNum);
   }
 
   private removeOneBotFromTeam(room: GameRoom, team: Team): void {
@@ -2066,7 +2329,7 @@ export class RoomManager {
 
   private addBotToRoom(
     room: GameRoom,
-    team: Team,
+    team: SlotTeam,
     name: string,
     color: string,
     jerseyNumber = 9
@@ -2077,7 +2340,7 @@ export class RoomManager {
       socketId: null,
       userId: null,
       username: name,
-      clubTag: 'BOT',
+      clubTag: null,
       club: null,
       avatarColor: color,
       jerseyNumber,
@@ -2092,7 +2355,9 @@ export class RoomManager {
       connected: true,
     };
     room.slots.set(botId, slot);
-    this.syncSlotToEngine(room, slot);
+    if (team !== 'SPECTATOR') {
+      this.syncSlotToEngine(room, slot);
+    }
   }
 
   private syncSlotToEngine(room: GameRoom, slot: InternalSlot): void {
@@ -2176,6 +2441,7 @@ export class RoomManager {
       players,
       hostId: room.hostId,
       spectatorCount: players.filter((p) => p.team === 'SPECTATOR').length,
+      teamLocked: room.teamLocked,
       winStreak: room.winStreak,
       winStreakTeam: room.winStreakTeam,
       pickPhase: room.pickPhase,

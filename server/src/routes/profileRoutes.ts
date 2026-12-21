@@ -16,6 +16,7 @@ import {
 } from '../lib/auth';
 import { buildFullUserProfile, serializeUserProfile } from '../lib/serializers';
 import { seasonService } from '../game/SeasonService';
+import { progressionService } from '../game/ProgressionService';
 
 export const profileRouter = Router();
 
@@ -26,7 +27,7 @@ async function buildProfileDetail(userId: string): Promise<ProfileDetailResponse
   });
   if (!user) return null;
 
-  const [modeData, seasonHistory, rewards, cosmetics, participations] = await Promise.all([
+  const [modeData, seasonHistory, rewards, cosmetics, participations, progression] = await Promise.all([
     seasonService.getUserModeRatings(user.id),
     seasonService.getUserSeasonHistory(user.id),
     seasonService.getUserRewards(user.id),
@@ -37,6 +38,7 @@ async function buildProfileDetail(userId: string): Promise<ProfileDetailResponse
       orderBy: { match: { createdAt: 'desc' } },
       take: 30,
     }),
+    progressionService.getUserProgression(user.id),
   ]);
 
   const recentMatches: MatchHistoryItem[] = participations.map((p) => {
@@ -77,6 +79,7 @@ async function buildProfileDetail(userId: string): Promise<ProfileDetailResponse
     seasonHistory,
     rewards,
     recentMatches,
+    progression: progression ?? undefined,
   };
 }
 

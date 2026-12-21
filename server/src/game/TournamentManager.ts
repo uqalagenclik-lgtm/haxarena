@@ -21,6 +21,7 @@ import {
 } from '@haxarena/shared';
 import { prisma } from '../lib/prisma';
 import { buildFullUserProfile } from '../lib/serializers';
+import { progressionService } from './ProgressionService';
 import type { ConnectedPlayerIdentity, RoomManager } from './RoomManager';
 
 interface InternalTournament {
@@ -143,7 +144,7 @@ export class TournamentManager {
         hours: [0, 6, 12, 18],
         titlePrefix: '1v1 Resmi Kupa',
         maxEntries: 8,
-        stadiumTheme: 'night_arena',
+        stadiumTheme: 'street_cage',
         scoreLimit: 3,
         timeLimitSec: 150,
       },
@@ -153,7 +154,7 @@ export class TournamentManager {
         hours: [3, 9, 15],
         titlePrefix: '3v3 Takım Kupası',
         maxEntries: 4,
-        stadiumTheme: 'night_arena',
+        stadiumTheme: 'street_cage',
         scoreLimit: 3,
         timeLimitSec: 180,
       },
@@ -163,7 +164,7 @@ export class TournamentManager {
         hours: [21],
         titlePrefix: 'Kulüpler Kupası',
         maxEntries: 8,
-        stadiumTheme: 'night_arena',
+        stadiumTheme: 'street_cage',
         scoreLimit: 5,
         timeLimitSec: 240,
       },
@@ -223,16 +224,15 @@ export class TournamentManager {
       if (!t.isOfficial || t.status !== 'REGISTERING' || !t.scheduledStartAt) continue;
       if (now < t.scheduledStartAt) continue;
 
-      // Time arrived! Check minimum participants to launch cleanly
+      // Time arrived! Check minimum participants (2+) to launch cleanly — remaining slots auto-BYE
       if (t.format === '1V1') {
-        if (t.participants.size >= 4) {
+        if (t.participants.size >= 2) {
           void this.startTournament(t);
         } else {
-          // Reschedule cleanly to next slot so nobody gets a free cup
           this.tournaments.delete(t.id);
         }
       } else if (t.format === '3V3') {
-        if (t.participants.size >= 4) {
+        if (t.participants.size >= 2) {
           void this.startTournament(t);
         } else {
           this.tournaments.delete(t.id);
@@ -339,7 +339,22 @@ export class TournamentManager {
       }
     }
 
-    const format: TournamentFormat = payload.format === '3V3' ? '3V3' : '1V1';
+    const format: TournamentFormat =
+      payload.format === 'CLUB_5V5'
+        ? 'CLUB_5V5'
+        : payload.format === '3V3'
+          ? '3V3'
+          : '1V1';
+
+    if (format === 'CLUB_5V5') {
+      if (!host.club || (host.clubRole !== 'LEADER' && host.clubRole !== 'CAPTAIN')) {
+        return {
+          ok: false,
+          error: 'Özel Kulüpler Kupası açmak için bir kulübün Başkanı veya Kaptanı olmalısın.',
+        };
+      }
+    }
+
     const maxPlayers: 4 | 8 = payload.maxPlayers === 4 ? 4 : 8;
     const id = crypto.randomUUID();
     const t: InternalTournament = {
@@ -352,7 +367,7 @@ export class TournamentManager {
       scheduledStartAt: null,
       maxPlayers,
       maxEntries: maxPlayers,
-      stadiumTheme: payload.stadiumTheme || 'night_arena',
+      stadiumTheme: payload.stadiumTheme || 'street_cage',
       scoreLimit: Math.max(2, Math.min(7, payload.scoreLimit || 3)),
       timeLimitSec: Math.max(90, Math.min(300, payload.timeLimitSec || 150)),
       status: 'REGISTERING',
@@ -367,10 +382,23 @@ export class TournamentManager {
       createdAt: Date.now(),
     };
 
+    const hostPart = this.toParticipant(host);
     t.participants.set(host.userId, {
       socketId: host.socketId,
-      info: this.toParticipant(host),
+      info: hostPart,
     });
+    if (format === 'CLUB_5V5' && host.club) {
+      t.clubEntries.set(host.club.id, {
+        id: host.club.id,
+        name: `[${host.club.tag}] ${host.club.name}`,
+        tag: host.club.tag,
+        primaryColor: host.club.primaryColor,
+        secondaryColor: host.club.secondaryColor,
+        clubId: host.club.id,
+        members: [hostPart],
+      });
+      t.clubBadges.set(host.club.id, host.club);
+    }
 
     this.tournaments.set(id, t);
     const detail = this.serializeDetail(t);
@@ -506,6 +534,61 @@ export class TournamentManager {
       return { ok: false, error: 'Bu maç şu an canlı değil.' };
     }
     return this.roomManager.joinRoom(viewer, match.roomId);
+  }
+
+  public rejoinMatch(
+    player: ConnectedPlayerIdentity,
+    tournamentId: string,
+    matchId: string
+  ): { ok: boolean; room?: RoomState; error?: string } {
+    if (!player.userId) return { ok: false, error: 'Geçersiz oturum.' };
+    const t = this.tournaments.get(tournamentId);
+    if (!t) return { ok: false, error: 'Turnuva bulunamadı.' };
+    const match = t.matches.find((m) => m.id === matchId);
+    if (!match || match.status !== 'LIVE' || !match.roomId) {
+      return { ok: false, error: 'Bu maç şu an canlı değil.' };
+    }
+
+    const inA = Boolean(match.entryA?.members.some((m) => m.userId === player.userId));
+    const inB = Boolean(match.entryB?.members.some((m) => m.userId === player.userId));
+    if (!inA && !inB) {
+      return this.roomManager.joinRoom(player, match.roomId);
+    }
+
+    return this.roomManager.rejoinTournamentPlayer(player, match.roomId, inA ? 'RED' : 'BLUE');
+  }
+
+  public startNow(
+    caller: ConnectedPlayerIdentity,
+    tournamentId: string,
+    isAdmin = false
+  ): { ok: boolean; error?: string } {
+    const t = this.tournaments.get(tournamentId);
+    if (!t) return { ok: false, error: 'Turnuva bulunamadı.' };
+    if (t.status !== 'REGISTERING') {
+      return { ok: false, error: 'Bu turnuva zaten başlamış veya bitmiş.' };
+    }
+    const isHost = Boolean(caller.userId && caller.userId === t.hostUserId);
+    if (t.isOfficial && !isAdmin) {
+      return { ok: false, error: 'Resmi turnuvaları yalnızca yöneticiler erken başlatabilir.' };
+    }
+    if (!t.isOfficial && !isHost && !isAdmin) {
+      return { ok: false, error: 'Bu özel turnuvayı yalnızca kurucusu başlatabilir.' };
+    }
+
+    const currentCount = t.format === 'CLUB_5V5' ? t.clubEntries.size : t.participants.size;
+    if (currentCount < 2) {
+      return {
+        ok: false,
+        error:
+          t.format === 'CLUB_5V5'
+            ? 'Başlatmak için en az 2 kulüp kayıtlı olmalı.'
+            : 'Başlatmak için en az 2 oyuncu kayıtlı olmalı.',
+      };
+    }
+
+    void this.startTournament(t);
+    return { ok: true };
   }
 
   private buildEntriesForStart(t: InternalTournament): TournamentEntry[] {
@@ -801,8 +884,13 @@ export class TournamentManager {
               },
             });
 
+            const achNotices = await progressionService.syncAchievementsForUser(m.userId);
+
             const winnerSock = this.userSockets.get(m.userId);
             if (winnerSock) {
+              if (achNotices.length > 0) {
+                this.io.to(winnerSock).emit('progression:notify', achNotices);
+              }
               const full = await buildFullUserProfile(m.userId);
               if (full) this.io.to(winnerSock).emit('profile:updated', full);
             }
@@ -945,6 +1033,7 @@ export class TournamentManager {
     return {
       id: t.id,
       name: t.name,
+      hostUserId: t.hostUserId,
       hostUsername: t.hostUsername,
       format: t.format,
       isOfficial: t.isOfficial,

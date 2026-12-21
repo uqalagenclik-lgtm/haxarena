@@ -11,9 +11,27 @@ import {
   type TeamQuickChatEvent,
   type VisualImpactEvent,
 } from '@haxarena/shared';
-import { drawChampionDiscAura, drawInDiscChampionCup } from './championCupCanvas';
+import {
+  PrismaticBallFlameTrail,
+  StadiumBackdropCache,
+  drawPlayerNickname,
+  draw3DGoalNet,
+  draw3DGoalPosts,
+  draw3DRollingBall,
+  drawStadiumAtmosphereOverlay,
+  drawAnimatedCrowdFlashes,
+  drawArtworkGoalFlash,
+  drawArtworkOverlayLed,
+  drawCornerFlags,
+  drawLiveLedScoreboards,
+  getArtworkCenterCircleRadii,
+  getThemeBowlColor,
+  isArtworkMap,
+  type StadiumConfettiPiece,
+} from './stadiumVisuals';
+import { FootballerAnimTracker, draw25DFootballer } from './footballerRenderer';
 
-export type CameraZoomMode = 'close' | 'normal' | 'wide';
+export type CameraZoomMode = '1' | '2' | '3' | '4';
 
 interface BufferedSnapshot {
   receivedAt: number;
@@ -59,19 +77,40 @@ export class CanvasRenderer {
   private avgIntervalMs = 17;
   private lastReceivedAt = 0;
 
-  // Smooth camera tracking
+  // Smooth camera tracking + cinematic goal zoom-out
   private camX = 0;
   private camY = 0;
+  private goalZoomMult = 1.0;
 
-  // VFX state
+  // Offscreen-cached 2.5D Stadium + 3D rolling ball orientation + dynamic 3D shot lift + stand confetti
+  private stadiumCache = new StadiumBackdropCache();
+  private ballRollX = 0;
+  private ballRollY = 0;
+  private ballAltitude = 0;
+  private ballAltitudeVel = 0;
+  private lastBallVx = 0;
+  private lastBallVy = 0;
+  private lastBallX = 0;
+  private lastBallY = 0;
+  private hasBallPrev = false;
+  private standConfetti: StadiumConfettiPiece[] = [];
+
+  // VFX & Directional Impact Camera Shake state
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
-  private ballTrail: Array<{ x: number; y: number }> = [];
+  private ballFlameTrail = new PrismaticBallFlameTrail();
   private snowFlakes: SnowFlake[] = [];
   private seenImpactIds: Set<number> = new Set();
+  private shakeEnabled = true;
   private shakeIntensity = 0;
+  private shakeDecay60 = 0.84;
+  private shakeDirX = 0;
+  private shakeDirY = 0;
+  private lastRenderMs = 0;
   private goalFlashAlpha = 0;
   private goalFlashSide: 'RED' | 'BLUE' | null = null;
+  private screenFlashAlpha = 0;
+  private screenFlashColor = '#ffffff';
 
   // Instant Goal Replay ring buffer
   private replayHistory: GameSnapshot[] = [];
@@ -84,6 +123,7 @@ export class CanvasRenderer {
     string,
     { text: string; team: 'RED' | 'BLUE'; isTeamOnly: boolean; createdAt: number; expiresAt: number }
   >();
+  private footballerAnims = new FootballerAnimTracker();
 
   // 0ms Client-Side Prediction state for local player (instant HaxBall feel on online servers!)
   private localInput: InputState = {
@@ -140,18 +180,34 @@ export class CanvasRenderer {
       this.buffer.shift();
     }
 
-    // Track rolling replay history during active play (145 frames @ 60 Hz ≈ 2.4s)
+    // Track rolling replay history during active play (130 frames @ 60 Hz ≈ 2.15s)
     if (snapshot.phase === 'PLAYING' || snapshot.phase === 'OVERTIME' || snapshot.phase === 'KICKOFF') {
       this.replayHistory.push(snapshot);
-      if (this.replayHistory.length > 145) {
+      if (this.replayHistory.length > 130) {
         this.replayHistory.shift();
       }
       this.replayFrames = [];
     } else if (snapshot.phase === 'GOAL_SCORED') {
       if (this.lastPhase !== 'GOAL_SCORED') {
-        this.replayFrames = [...this.replayHistory.slice(-132), snapshot];
+        // Take ~1.83s before goal (110 frames) + collect ~0.56s AFTER goal (34 frames) so REC always shows ball entering net!
+        this.replayFrames = [...this.replayHistory.slice(-110), snapshot];
         this.replayStartedAt = now;
-      } else if (this.replayFrames.length < 155) {
+        // Guaranteed stadium goal shake even if a volatile impact packet was dropped
+        const isGolden = Boolean(snapshot.lastGoal?.isGoldenGoal);
+        this.triggerShake(
+          isGolden ? 18.5 : 14.0,
+          0,
+          0,
+          isGolden ? [50, 30, 100] : [40, 25, 75],
+          0.915
+        );
+        this.screenFlashAlpha = Math.max(this.screenFlashAlpha, isGolden ? 0.34 : 0.24);
+        this.screenFlashColor = isGolden
+          ? '#fde047'
+          : snapshot.lastGoal?.scoringTeam === 'RED'
+            ? '#f87171'
+            : '#60a5fa';
+      } else if (this.replayFrames.length < 144) {
         this.replayFrames.push(snapshot);
       }
     } else {
@@ -177,7 +233,15 @@ export class CanvasRenderer {
     this.buffer = [];
     this.particles = [];
     this.shockwaves = [];
-    this.ballTrail = [];
+    this.ballFlameTrail.clear();
+    this.standConfetti = [];
+    this.hasBallPrev = false;
+    this.ballRollX = 0;
+    this.ballRollY = 0;
+    this.ballAltitude = 0;
+    this.ballAltitudeVel = 0;
+    this.lastBallVx = 0;
+    this.lastBallVy = 0;
     this.seenImpactIds.clear();
     this.replayHistory = [];
     this.replayFrames = [];
@@ -188,9 +252,47 @@ export class CanvasRenderer {
     this.pred.lastSnapTick = -1;
     this.pred.accMs = 0;
     this.shakeIntensity = 0;
+    this.shakeDecay60 = 0.84;
+    this.shakeDirX = 0;
+    this.shakeDirY = 0;
+    this.lastRenderMs = 0;
     this.goalFlashAlpha = 0;
+    this.screenFlashAlpha = 0;
     this.camX = 0;
     this.camY = 0;
+    this.goalZoomMult = 1.0;
+  }
+
+  public setShakeEnabled(enabled: boolean): void {
+    this.shakeEnabled = enabled;
+    if (!enabled) {
+      this.shakeIntensity = 0;
+      this.shakeDirX = 0;
+      this.shakeDirY = 0;
+    }
+  }
+
+  private triggerShake(
+    intensity: number,
+    dirX = 0,
+    dirY = 0,
+    haptic?: number | number[],
+    decay60 = 0.84
+  ): void {
+    if (!this.shakeEnabled) return;
+    if (intensity >= this.shakeIntensity) {
+      this.shakeIntensity = intensity;
+      this.shakeDecay60 = decay60;
+      this.shakeDirX = dirX;
+      this.shakeDirY = dirY;
+    }
+    if (haptic && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(haptic);
+      } catch {
+        // ignore unsupported browsers
+      }
+    }
   }
 
   public pushQuickChat(ev: TeamQuickChatEvent): void {
@@ -219,10 +321,15 @@ export class CanvasRenderer {
 
   private spawnImpact(imp: VisualImpactEvent): void {
     if (imp.type === 'kick') {
-      // Ball kick VFX removed for clean classic HaxBall readability
+      this.ballFlameTrail.triggerKick();
+      // Snappy directional micro-shake on shot + subtle 3D ball lift arc!
+      const boost = Math.max(0.85, Math.min(1.35, imp.intensity || 1));
+      this.triggerShake(2.6 * boost, 0, 0, 14, 0.76);
+      this.ballAltitudeVel = Math.max(this.ballAltitudeVel, 1.85 * boost);
       return;
     } else if (imp.type === 'post') {
-      this.shakeIntensity = Math.max(this.shakeIntensity, 5 * (imp.intensity || 1));
+      this.triggerShake(7.2 * (imp.intensity || 1), 0, 0, 32, 0.85);
+      this.ballAltitudeVel = Math.max(this.ballAltitudeVel, 1.45);
       for (let i = 0; i < 18; i++) {
         const ang = Math.random() * Math.PI * 2;
         const spd = 1.6 + Math.random() * 4.2;
@@ -252,10 +359,43 @@ export class CanvasRenderer {
         maxLife: 15,
       });
     } else if (imp.type === 'goal') {
-      this.shakeIntensity = 8;
-      this.goalFlashAlpha = 0.85;
+      const isGolden = (imp.intensity || 1) > 1.2;
+      this.triggerShake(
+        isGolden ? 18.5 : 14.0,
+        0,
+        0,
+        isGolden ? [50, 30, 100] : [40, 25, 75],
+        0.915
+      );
+      this.screenFlashAlpha = isGolden ? 0.34 : 0.24;
+      this.screenFlashColor = isGolden ? '#fde047' : imp.team === 'RED' ? '#f87171' : '#60a5fa';
+      this.goalFlashAlpha = 0.88;
       this.goalFlashSide = imp.team === 'RED' ? 'BLUE' : 'RED';
       this.spawnGoalCelebration(imp.x, imp.y, imp.celebration || 'confetti', imp.team || 'RED');
+      // Spawn fluttering team-colored confetti drifting from the behind-goal stands onto the turf!
+      const scoringPalette =
+        imp.team === 'RED'
+          ? ['#ef4444', '#f87171', '#facc15', '#ffffff']
+          : ['#3b82f6', '#60a5fa', '#facc15', '#ffffff'];
+      const dirInward = imp.x < 0 ? 1 : -1;
+      for (let i = 0; i < 72; i++) {
+        this.standConfetti.push({
+          x: imp.x - dirInward * (25 + Math.random() * 85),
+          y: (Math.random() - 0.5) * 440,
+          vx: dirInward * (0.4 + Math.random() * 2.1),
+          vy: (Math.random() - 0.5) * 0.9,
+          w: 3.5 + Math.random() * 3.5,
+          h: 2 + Math.random() * 2.2,
+          color: scoringPalette[i % scoringPalette.length],
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.14,
+          life: 0,
+          maxLife: 210 + Math.random() * 140,
+        });
+      }
+      if (this.standConfetti.length > 180) {
+        this.standConfetti.splice(0, this.standConfetti.length - 180);
+      }
     }
   }
 
@@ -321,23 +461,25 @@ export class CanvasRenderer {
     if (
       latest &&
       latest.phase === 'GOAL_SCORED' &&
-      this.replayFrames.length >= 20 &&
-      now - this.replayStartedAt >= 1150
+      this.replayFrames.length >= 16 &&
+      now - this.replayStartedAt >= 1200
     ) {
-      const replayElapsed = now - (this.replayStartedAt + 1150);
-      const frameDurationMs = (1000 / PHYSICS.SNAPSHOT_RATE) * 1.15;
+      const replayElapsed = now - (this.replayStartedAt + 1200);
+      // 17.5ms per 60Hz frame (~1.05x cinematic smoothness) -> 144 frames finish in ~2.52s,
+      // then hold cleanly on the ball inside the goal net until kickoff at 4.6s!
+      const frameDurationMs = 17.5;
       const rawIdx = replayElapsed / frameDurationMs;
-      const idx = Math.min(this.replayFrames.length - 2, Math.floor(rawIdx));
-      const frac = Math.max(0, Math.min(1, rawIdx - idx));
-
-      if (idx >= 0 && idx < this.replayFrames.length - 1) {
+      const maxIdx = this.replayFrames.length - 1;
+      if (rawIdx >= maxIdx) {
         return {
-          snap: this.interpolatePair(this.replayFrames[idx], this.replayFrames[idx + 1], frac),
+          snap: this.replayFrames[maxIdx],
           isReplay: true,
         };
       }
+      const idx = Math.max(0, Math.min(maxIdx - 1, Math.floor(rawIdx)));
+      const frac = Math.max(0, Math.min(1, rawIdx - idx));
       return {
-        snap: this.replayFrames[this.replayFrames.length - 1],
+        snap: this.interpolatePair(this.replayFrames[idx], this.replayFrames[idx + 1], frac),
         isReplay: true,
       };
     }
@@ -417,18 +559,47 @@ export class CanvasRenderer {
     return this.interpolatePair(a.snapshot, b.snapshot, t);
   }
 
-  private stepVfx(snap: GameSnapshot | null, theme: StadiumThemeId): void {
-    this.shakeIntensity *= 0.84;
-    if (this.shakeIntensity < 0.2) this.shakeIntensity = 0;
+  private stepVfx(snap: GameSnapshot | null, theme: StadiumThemeId, dtScale: number): void {
+    // Delta-time normalized decay so 60Hz, 120Hz, 144Hz & 240Hz monitors feel 100% identical!
+    this.shakeIntensity *= Math.pow(this.shakeDecay60, dtScale);
+    this.shakeDirX *= Math.pow(0.76, dtScale);
+    this.shakeDirY *= Math.pow(0.76, dtScale);
+    if (this.shakeIntensity < 0.16) this.shakeIntensity = 0;
+
+    if (this.screenFlashAlpha > 0) {
+      this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - 0.018 * dtScale);
+    }
 
     if (this.goalFlashAlpha > 0) {
-      this.goalFlashAlpha = Math.max(0, this.goalFlashAlpha - 0.025);
+      this.goalFlashAlpha = Math.max(0, this.goalFlashAlpha - 0.018 * dtScale);
+    }
+
+    // Visual-only 3D ball elevation gravity & crisp single turf bounce (refresh-rate independent!)
+    if (this.ballAltitude > 0 || this.ballAltitudeVel > 0) {
+      this.ballAltitude += this.ballAltitudeVel * dtScale;
+      this.ballAltitudeVel -= 0.17 * dtScale;
+      if (this.ballAltitude <= 0) {
+        this.ballAltitude = 0;
+        if (Math.abs(this.ballAltitudeVel) > 0.65) {
+          this.ballAltitudeVel = -this.ballAltitudeVel * 0.38;
+        } else {
+          this.ballAltitudeVel = 0;
+        }
+      }
     }
 
     if (snap) {
-      if (this.ballTrail.length > 0) {
-        this.ballTrail.length = 0;
+      // Detect sharp high-speed save / block velocity reversal for crisp micro-jolt!
+      const dvx = snap.ball.vx - this.lastBallVx;
+      const dvy = snap.ball.vy - this.lastBallVy;
+      const deltaV = Math.hypot(dvx, dvy);
+      if (deltaV > 2.65 && this.shakeIntensity < 1.5 && snap.phase !== 'GOAL_SCORED') {
+        this.triggerShake(2.0, (dvx / deltaV) * 1.4, (dvy / deltaV) * 1.4, 10, 0.78);
       }
+      this.lastBallVx = snap.ball.vx;
+      this.lastBallVy = snap.ball.vy;
+
+      this.ballFlameTrail.step(snap.ball.x, snap.ball.y, performance.now());
 
       for (const p of snap.players) {
         // Progressive blazing fire/spark particles emanating from the burning disc & in-disc cup!
@@ -497,12 +668,28 @@ export class CanvasRenderer {
       }
     }
 
-    if (theme === 'snow_pitch') {
-      for (const sf of this.snowFlakes) {
-        sf.y += sf.speedY;
-        sf.x += sf.drift;
-        if (sf.y > 420) {
-          sf.y = -420;
+    // Step fluttering behind-goal stadium confetti ribbons
+    for (let i = this.standConfetti.length - 1; i >= 0; i--) {
+      const cf = this.standConfetti[i];
+      cf.life++;
+      cf.x += cf.vx;
+      cf.y += cf.vy + Math.sin(cf.life * 0.08 + cf.rot) * 0.22;
+      cf.vx *= 0.985;
+      cf.vy *= 0.985;
+      cf.rot += cf.vRot;
+      if (cf.life >= cf.maxLife) {
+        this.standConfetti.splice(i, 1);
+      }
+    }
+
+    if (theme === 'atlantis_ruins') {
+      const activeCount = 14;
+      for (let i = 0; i < Math.min(activeCount, this.snowFlakes.length); i++) {
+        const sf = this.snowFlakes[i];
+        sf.y -= sf.speedY * 0.42;
+        sf.x += sf.drift * 0.55;
+        if (sf.y < -460) {
+          sf.y = 460;
           sf.x = (Math.random() - 0.5) * 1600;
         }
       }
@@ -705,7 +892,7 @@ export class CanvasRenderer {
     stadiumSize: StadiumSize,
     stadiumTheme: StadiumThemeId,
     localPlayerId: string | null,
-    cameraZoom: CameraZoomMode = 'close',
+    cameraZoom: CameraZoomMode = '2',
     redClub?: ClubBadge | null,
     blueClub?: ClubBadge | null
   ): void {
@@ -845,18 +1032,32 @@ export class CanvasRenderer {
       this.pred.initialized = false;
     }
 
-    this.stepVfx(snap, stadiumTheme);
+    const frameNow = performance.now();
+    const dtMs = this.lastRenderMs > 0 ? Math.min(40, Math.max(3, frameNow - this.lastRenderMs)) : 16.67;
+    this.lastRenderMs = frameNow;
+    const dtScale = dtMs / 16.67;
+
+    this.stepVfx(snap, stadiumTheme, dtScale);
+
+    // Update true 3D ball rolling rotation from displacement
+    if (snap) {
+      if (this.hasBallPrev) {
+        const bdx = snap.ball.x - this.lastBallX;
+        const bdy = snap.ball.y - this.lastBallY;
+        if (Math.hypot(bdx, bdy) < 75) {
+          this.ballRollX += bdx / PHYSICS.BALL_RADIUS;
+          this.ballRollY -= bdy / PHYSICS.BALL_RADIUS;
+        }
+      }
+      this.lastBallX = snap.ball.x;
+      this.lastBallY = snap.ball.y;
+      this.hasBallPrev = true;
+    }
 
     ctx.save();
 
-    // 1. Full-bleed seamless stadium apron (deep eye-friendly dark night pitch by default)
-    const apronColors: Record<StadiumThemeId, string> = {
-      classic_day: '#4d6a45',
-      night_arena: '#091512',
-      futsal_court: '#3d2514',
-      snow_pitch: '#3c5766',
-    };
-    ctx.fillStyle = apronColors[stadiumTheme];
+    // 1. Deep stadium bowl clear matching current theme/map
+    ctx.fillStyle = getThemeBowlColor(stadiumTheme);
     ctx.fillRect(0, 0, width, height);
 
     const {
@@ -866,207 +1067,241 @@ export class CanvasRenderer {
       outerHalfHeight: oh,
       goalHalfHeight: gh,
       goalDepth: gd,
-      centerCircleRadius: ccr,
-      penaltyWidth: penW,
-      penaltyHalfHeight: penH,
     } = stadium;
 
-    // 2. Closer, bolder camera scale (fits playable pitch + goals tightly and clearly!)
-    const baseWorldW = (pw + gd + 42) * 2;
-    const baseWorldH = (ph + 44) * 2;
+    // 2. Pro Stadium Camera Framing + Silky Dramatic Goal Zoom-Out (and tight REC Replay tracking!)
+    const isGoalCelebration = Boolean(liveLatest && liveLatest.phase === 'GOAL_SCORED');
+
+    const baseWorldW = (ow + 88) * 2;
+    const baseWorldH = (oh + 82) * 2;
     const fitScale = Math.min(width / baseWorldW, height / baseWorldH);
 
-    const zoomMult =
-      cameraZoom === 'close' ? 1.18 : cameraZoom === 'wide' ? 0.9 : 1.03;
+    // 4 crisp camera zoom levels: 1 (En Yakın) -> 2 (Yakın) -> 3 (Orta) -> 4 (Geniş)
+    const zoomBase =
+      cameraZoom === '1'
+        ? 1.58
+        : cameraZoom === '2'
+          ? 1.34
+          : cameraZoom === '3'
+            ? 1.12
+            : 0.94;
+
+    // On live goal celebration: pull smoothly wide to showcase the whole stadium & confetti!
+    // During REC replay: smoothly zoom back in to track the shot entering the net!
+    const targetGoalZoom =
+      isGoalCelebration && !isReplay
+        ? Math.min(0.78, 0.92 / zoomBase)
+        : isReplay
+          ? Math.min(1.0, 1.24 / zoomBase)
+          : 1.0;
+    const zoomEase = 1 - Math.pow(isGoalCelebration && !isReplay ? 0.92 : 0.90, dtScale);
+    this.goalZoomMult += (targetGoalZoom - this.goalZoomMult) * zoomEase;
+
+    const zoomMult = zoomBase * this.goalZoomMult;
     const scale = fitScale * zoomMult;
 
-    // Smooth camera follow (keeps ball & local player centered cleanly when zoomed close)
+    // Smooth camera follow (tracks player + ball cleanly; during REC tracks ball into the goal!)
     const halfViewWorldW = width / (2 * scale);
     const halfViewWorldH = height / (2 * scale);
-    const maxCamX = Math.max(0, ow - halfViewWorldW + 20);
-    const maxCamY = Math.max(0, oh - halfViewWorldH + 20);
+    const maxCamX = Math.max(0, ow + 80 - halfViewWorldW);
+    const maxCamY = Math.max(0, oh + 70 - halfViewWorldH);
 
     let targetCamX = 0;
     let targetCamY = 0;
     if (snap && (maxCamX > 1 || maxCamY > 1)) {
-      const localP = snap.players.find((p) => p.id === localPlayerId);
-      if (localP) {
-        targetCamX = localP.x * 0.48 + snap.ball.x * 0.52;
-        targetCamY = localP.y * 0.48 + snap.ball.y * 0.52;
+      if (isReplay) {
+        targetCamX = snap.ball.x * 0.85;
+        targetCamY = snap.ball.y * 0.85;
       } else {
-        targetCamX = snap.ball.x * 0.7;
-        targetCamY = snap.ball.y * 0.7;
+        const localP = snap.players.find((p) => p.id === localPlayerId);
+        if (localP) {
+          targetCamX = localP.x * 0.48 + snap.ball.x * 0.52;
+          targetCamY = localP.y * 0.48 + snap.ball.y * 0.52;
+        } else {
+          targetCamX = snap.ball.x * 0.7;
+          targetCamY = snap.ball.y * 0.7;
+        }
       }
       targetCamX = Math.max(-maxCamX, Math.min(maxCamX, targetCamX));
       targetCamY = Math.max(-maxCamY, Math.min(maxCamY, targetCamY));
     }
 
-    this.camX += (targetCamX - this.camX) * 0.14;
-    this.camY += (targetCamY - this.camY) * 0.14;
+    const camEase = 1 - Math.pow(0.86, dtScale);
+    this.camX += (targetCamX - this.camX) * camEase;
+    this.camY += (targetCamY - this.camY) * camEase;
 
-    const shakeX = !isReplay && this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
-    const shakeY = !isReplay && this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
+    const shakeX =
+      !isReplay && this.shakeEnabled && this.shakeIntensity > 0
+        ? (Math.random() - 0.5) * this.shakeIntensity * 1.7 + this.shakeDirX
+        : 0;
+    const shakeY =
+      !isReplay && this.shakeEnabled && this.shakeIntensity > 0
+        ? (Math.random() - 0.5) * this.shakeIntensity * 1.7 + this.shakeDirY
+        : 0;
 
     ctx.translate(width / 2 + shakeX, height / 2 + shakeY);
     ctx.scale(scale, scale);
     ctx.translate(-this.camX, -this.camY);
 
-    // 3. Pitch Surface (Crisp Diagonal Haxball Grass Stripes on Classic!)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-pw, -ph, pw * 2, ph * 2);
-    ctx.clip();
+    // 3. Cached 2.5D Stadium Bowl OR Custom Pixel-Aligned Artwork Map!
+    this.stadiumCache.draw(ctx, stadium, stadiumTheme, redClub, blueClub);
 
-    if (stadiumTheme === 'futsal_court') {
-      const plankRows = 14;
-      const rowH = (ph * 2) / plankRows;
-      for (let i = 0; i < plankRows; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#a96d35' : '#965e2b';
-        ctx.fillRect(-pw, -ph + i * rowH, pw * 2, rowH + 0.5);
-      }
-    } else if (stadiumTheme === 'classic_day') {
-      // Iconic crisp Haxball diagonal stripes!
-      ctx.fillStyle = '#6f9660';
-      ctx.fillRect(-pw, -ph, pw * 2, ph * 2);
+    // 3.5 Live Digital Stadium LED Scoreboards & Theme-Specific Interactive Elements
+    const renderNow = performance.now();
+    const redColor = redClub?.primaryColor || '#ef4444';
+    const blueColor = blueClub?.primaryColor || '#3b82f6';
+    const goalInfo = isGoalCelebration ? liveLatest?.lastGoal ?? null : null;
+    const goalLedText = goalInfo
+      ? `${goalInfo.isGoldenGoal ? 'ALTIN GOL!' : 'GOL!'} • ${goalInfo.scorerName.toUpperCase()}`
+      : null;
+    const goalLedColor = goalInfo
+      ? goalInfo.isGoldenGoal
+        ? '#facc15'
+        : goalInfo.scoringTeam === 'RED'
+          ? redColor
+          : blueColor
+      : null;
 
-      ctx.fillStyle = '#78a268';
-      const diagW = 58;
-      for (let x = -pw - ph * 2; x < pw + ph * 2; x += diagW * 2) {
-        ctx.beginPath();
-        ctx.moveTo(x, ph);
-        ctx.lineTo(x + diagW, ph);
-        ctx.lineTo(x + diagW + ph * 2, -ph);
-        ctx.lineTo(x + ph * 2, -ph);
-        ctx.closePath();
-        ctx.fill();
-      }
+    const usesArtwork = isArtworkMap(stadiumTheme);
+    drawStadiumAtmosphereOverlay(ctx, stadium, stadiumTheme, renderNow);
+    if (usesArtwork) {
+      drawArtworkOverlayLed(ctx, stadium, stadiumTheme, {
+        redLabel: redClub ? redClub.tag : 'KIRMIZI',
+        blueLabel: blueClub ? blueClub.tag : 'MAVİ',
+        redColor,
+        blueColor,
+        redScore: snap?.redScore ?? 0,
+        blueScore: snap?.blueScore ?? 0,
+        timeRemainingSec: snap?.timeRemainingSec ?? 0,
+        isOvertime: snap?.isOvertime ?? false,
+        goalBannerText: goalLedText,
+        goalTeamColor: goalLedColor,
+        nowMs: renderNow,
+      });
     } else {
-      const stripeCount = 12;
-      const stripeW = (pw * 2) / stripeCount;
-      const stripeA = stadiumTheme === 'night_arena' ? '#103123' : '#587c8a';
-      const stripeB = stadiumTheme === 'night_arena' ? '#0d291d' : '#4e717f';
-      for (let i = 0; i < stripeCount; i++) {
-        ctx.fillStyle = i % 2 === 0 ? stripeA : stripeB;
-        ctx.fillRect(-pw + i * stripeW, -ph, stripeW + 0.5, ph * 2);
-      }
+      drawLiveLedScoreboards(ctx, stadium, {
+        redLabel: redClub ? redClub.tag : 'KIRMIZI',
+        blueLabel: blueClub ? blueClub.tag : 'MAVİ',
+        redColor,
+        blueColor,
+        redScore: snap?.redScore ?? 0,
+        blueScore: snap?.blueScore ?? 0,
+        timeRemainingSec: snap?.timeRemainingSec ?? 0,
+        isOvertime: snap?.isOvertime ?? false,
+        goalBannerText: goalLedText,
+        goalTeamColor: goalLedColor,
+        nowMs: renderNow,
+      });
+      drawAnimatedCrowdFlashes(
+        ctx,
+        this.stadiumCache.flashSpots,
+        renderNow,
+        isGoalCelebration || this.goalFlashAlpha > 0.05
+      );
+      drawCornerFlags(ctx, pw, ph, renderNow, redColor, blueColor, stadiumTheme);
     }
 
-    // Subtle soft night arena corner floodlights (easy on the eyes)
-    if (stadiumTheme === 'night_arena') {
-      const corners = [
-        [-pw, -ph],
-        [pw, -ph],
-        [-pw, ph],
-        [pw, ph],
-      ];
-      for (const [cx, cy] of corners) {
-        const light = ctx.createRadialGradient(cx, cy, 10, cx, cy, pw * 0.72);
-        light.addColorStop(0, 'rgba(186, 230, 253, 0.07)');
-        light.addColorStop(1, 'rgba(186, 230, 253, 0)');
-        ctx.fillStyle = light;
-        ctx.fillRect(-pw, -ph, pw * 2, ph * 2);
-      }
-    }
-    ctx.restore();
-
-    // 4. Crisp High-Contrast Pitch Lines (soft off-white so it never strains eyes)
-    const lineColor =
-      stadiumTheme === 'classic_day'
-        ? '#c3d9bc'
-        : stadiumTheme === 'futsal_court'
-          ? 'rgba(255, 251, 235, 0.82)'
-          : 'rgba(220, 238, 229, 0.72)';
-
-    ctx.strokeStyle = lineColor;
-    ctx.lineWidth = 3.2;
-
-    // Outer pitch rectangle
-    ctx.beginPath();
-    ctx.moveTo(-pw, -ph);
-    ctx.lineTo(pw, -ph);
-    ctx.moveTo(-pw, ph);
-    ctx.lineTo(pw, ph);
-    ctx.moveTo(-pw, -ph);
-    ctx.lineTo(-pw, -gh);
-    ctx.moveTo(-pw, gh);
-    ctx.lineTo(-pw, ph);
-    ctx.moveTo(pw, -ph);
-    ctx.lineTo(pw, -gh);
-    ctx.moveTo(pw, gh);
-    ctx.lineTo(pw, ph);
-    ctx.stroke();
-
-    // Goal lines (subtle line between posts)
-    ctx.save();
-    ctx.strokeStyle = lineColor;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-pw, -gh);
-    ctx.lineTo(-pw, gh);
-    ctx.moveTo(pw, -gh);
-    ctx.lineTo(pw, gh);
-    ctx.stroke();
-    ctx.restore();
-
-    // Center line & center circle
-    ctx.strokeStyle = lineColor;
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(0, -ph);
-    ctx.lineTo(0, ph);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, ccr, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Kickoff lock circle highlight
+    // 4. Kickoff lock circle highlight — 100% pixel-locked to painted center circle + vivid translucent team fill!
     if (snap && snap.phase === 'KICKOFF' && !snap.kickoffTouched && snap.kickoffTeam) {
+      const isRedKick = snap.kickoffTeam === 'RED';
+      const { rx: kickRx, ry: kickRy } = getArtworkCenterCircleRadii(stadium, stadiumTheme);
       ctx.save();
-      ctx.strokeStyle =
-        snap.kickoffTeam === 'RED'
-          ? 'rgba(239, 68, 68, 0.72)'
-          : 'rgba(59, 130, 246, 0.72)';
-      ctx.lineWidth = 4.2;
+      const fillGrad = ctx.createRadialGradient(
+        0,
+        0,
+        Math.min(kickRx, kickRy) * 0.1,
+        0,
+        0,
+        Math.max(kickRx, kickRy)
+      );
+      if (isRedKick) {
+        fillGrad.addColorStop(0, 'rgba(239, 68, 68, 0.44)');
+        fillGrad.addColorStop(1, 'rgba(220, 38, 38, 0.56)');
+      } else {
+        fillGrad.addColorStop(0, 'rgba(59, 130, 246, 0.44)');
+        fillGrad.addColorStop(1, 'rgba(37, 99, 235, 0.56)');
+      }
+      ctx.fillStyle = fillGrad;
       ctx.beginPath();
-      ctx.arc(0, 0, ccr, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, kickRx, kickRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle screen pass so red/blue stays crisp & luminous over green turf instead of turning muddy brown
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = isRedKick ? 'rgba(255, 72, 72, 0.24)' : 'rgba(56, 152, 255, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, kickRx, kickRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, kickRx, kickRy, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Center spot
-    ctx.fillStyle = lineColor;
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+    // 4.5 Behind-goal fluttering stadium confetti resting/drifting across turf
+    if (this.standConfetti.length > 0) {
+      ctx.save();
+      for (const cf of this.standConfetti) {
+        const fade = cf.life > cf.maxLife - 50 ? Math.max(0, (cf.maxLife - cf.life) / 50) : 0.88;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(cf.x, cf.y);
+        ctx.rotate(cf.rot);
+        ctx.fillStyle = cf.color;
+        ctx.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
 
-    // Subtle penalty boxes
-    ctx.save();
-    ctx.strokeStyle = lineColor;
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = 2.2;
-    ctx.strokeRect(-pw, -penH, penW, penH * 2);
-    ctx.strokeRect(pw - penW, -penH, penW, penH * 2);
-    ctx.restore();
-
-    // 5. Rounded Haxball-Style Goal Net Frames (super clean & unmistakable!)
-    this.drawCurvedGoal(
-      ctx,
-      -pw,
-      gh,
-      gd,
-      'LEFT',
-      this.goalFlashSide === 'RED' ? this.goalFlashAlpha : 0
-    );
-    this.drawCurvedGoal(
-      ctx,
-      pw,
-      gh,
-      gd,
-      'RIGHT',
-      this.goalFlashSide === 'BLUE' ? this.goalFlashAlpha : 0
-    );
+    // 5. 3D Goal Nets (or live goal flash overlay on custom artwork maps so artwork nets stay crisp!)
+    if (usesArtwork) {
+      drawArtworkGoalFlash(
+        ctx,
+        -pw,
+        gh,
+        gd,
+        'LEFT',
+        this.goalFlashSide === 'RED' ? this.goalFlashAlpha : 0,
+        stadiumTheme
+      );
+      drawArtworkGoalFlash(
+        ctx,
+        pw,
+        gh,
+        gd,
+        'RIGHT',
+        this.goalFlashSide === 'BLUE' ? this.goalFlashAlpha : 0,
+        stadiumTheme
+      );
+    } else {
+      draw3DGoalNet(
+        ctx,
+        -pw,
+        gh,
+        gd,
+        'LEFT',
+        this.goalFlashSide === 'RED' ? this.goalFlashAlpha : 0,
+        redColor,
+        renderNow,
+        stadiumTheme
+      );
+      draw3DGoalNet(
+        ctx,
+        pw,
+        gh,
+        gd,
+        'RIGHT',
+        this.goalFlashSide === 'BLUE' ? this.goalFlashAlpha : 0,
+        blueColor,
+        renderNow,
+        stadiumTheme
+      );
+    }
 
     // 6. Shockwaves
     for (const sw of this.shockwaves) {
@@ -1081,49 +1316,44 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 7. Ball Comet Trail
-    if (this.ballTrail.length > 1) {
-      for (let i = 0; i < this.ballTrail.length; i++) {
-        const pt = this.ballTrail[i];
-        const frac = (i + 1) / this.ballTrail.length;
-        ctx.save();
-        ctx.globalAlpha = frac * 0.24;
-        ctx.fillStyle = stadiumTheme === 'snow_pitch' ? '#fb923c' : '#ffffff';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, PHYSICS.BALL_RADIUS * (0.45 + frac * 0.45), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
+    // 7. Prismatic Fiery Plasma Ball Comet Trail (Orange/Gold + Cyan + Violet Wisps!)
+    if (snap) {
+      this.ballFlameTrail.draw(ctx, snap.ball.x, snap.ball.y, renderNow);
     }
 
-    // 8. Players & Ball
+    // 8. Players & Ball — Pass 1: Nicknames below ground rings so footballers & ball are NEVER covered by names!
     if (snap) {
       for (const p of snap.players) {
-        this.drawPlayer(ctx, p, p.id === localPlayerId, redClub, blueClub);
+        const label = p.clubTag ? `[${p.clubTag}] ${p.username}` : p.username;
+        drawPlayerNickname(ctx, p.x, p.y, label, p.id === localPlayerId);
       }
-      this.drawBall(ctx, snap.ball.x, snap.ball.y, stadiumTheme);
+      // Pass 2: True 2.5D Y-Sorted depth rendering (lower Y = further back, higher Y = in front!)
+      const sortedPlayers = [...snap.players].sort((a, b) => a.y - b.y);
+      let ballDrawn = false;
+      for (const p of sortedPlayers) {
+        if (!ballDrawn && snap.ball.y < p.y) {
+          this.drawBall(ctx, snap.ball.x, snap.ball.y, stadiumTheme);
+          ballDrawn = true;
+        }
+        this.drawPlayer(
+          ctx,
+          p,
+          p.id === localPlayerId,
+          snap.ball.x,
+          snap.ball.y,
+          redClub,
+          blueClub
+        );
+      }
+      if (!ballDrawn) {
+        this.drawBall(ctx, snap.ball.x, snap.ball.y, stadiumTheme);
+      }
     } else {
       this.drawBall(ctx, 0, 0, stadiumTheme);
     }
 
-    // 9. 4 Distinct Team-Tinted Round Goal Posts with Crisp Black Outlines!
-    const posts: Array<{ x: number; y: number; fill: string }> = [
-      { x: -pw, y: -gh, fill: '#fecaca' },
-      { x: -pw, y: gh, fill: '#fecaca' },
-      { x: pw, y: -gh, fill: '#bfdbfe' },
-      { x: pw, y: gh, fill: '#bfdbfe' },
-    ];
-    for (const post of posts) {
-      ctx.save();
-      ctx.fillStyle = post.fill;
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(post.x, post.y, PHYSICS.POST_RADIUS, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
+    // 9. 4 Metallic 3D Goal Posts with Pixel-Perfect Inset Outlines!
+    draw3DGoalPosts(ctx, pw, gh, '#fecaca', '#bfdbfe', stadiumTheme);
 
     // 9.5 Floating In-Game Chat & Tactical Speech Bubbles (rendered cleanly above discs, ball & posts)
     if (snap && this.quickChatBubbles.size > 0) {
@@ -1139,7 +1369,7 @@ export class CanvasRenderer {
         this.drawQuickChatBubble(
           ctx,
           p.x,
-          p.y - pr - 12,
+          p.y - pr - 26,
           bubble.text,
           bubble.team,
           bubble.isTeamOnly,
@@ -1169,21 +1399,33 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 11. Snow overlay
-    if (stadiumTheme === 'snow_pitch') {
+    // 11. Subtle Atmospheric Overlay (sparse gentle bubbles on Atlantis, ZERO on Factory/Street!)
+    if (stadiumTheme === 'atlantis_ruins') {
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-      for (const sf of this.snowFlakes) {
+      ctx.strokeStyle = 'rgba(186, 255, 248, 0.28)';
+      ctx.fillStyle = 'rgba(153, 246, 228, 0.08)';
+      ctx.lineWidth = 0.9;
+      const count = Math.min(14, this.snowFlakes.length);
+      for (let i = 0; i < count; i++) {
+        const sf = this.snowFlakes[i];
         ctx.beginPath();
-        ctx.arc(sf.x, sf.y, sf.r, 0, Math.PI * 2);
+        ctx.arc(sf.x, sf.y, sf.r * 0.78, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       }
       ctx.restore();
     }
 
-    // 12. Goal Banner / Broadcast Replay Tag (in screen-centered coords)
+    // 12. Goal Banner / Broadcast Replay Tag (in screen-centered coords) + Screen-space Goal Flash
     if (liveLatest && liveLatest.phase === 'GOAL_SCORED' && liveLatest.lastGoal) {
       ctx.restore();
+      if (!isReplay && this.screenFlashAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = this.screenFlashAlpha;
+        ctx.fillStyle = this.screenFlashColor;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
       ctx.save();
       if (isReplay) {
         this.drawReplayBadge(ctx, 20, 18, liveLatest.lastGoal);
@@ -1198,126 +1440,46 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawCurvedGoal(
-    ctx: CanvasRenderingContext2D,
-    goalLineX: number,
-    gh: number,
-    gd: number,
-    side: 'LEFT' | 'RIGHT',
-    flashAlpha: number
-  ): void {
-    const dir = side === 'LEFT' ? -1 : 1;
-    const backX = goalLineX + dir * gd;
-    const cornerR = Math.min(20, gd * 0.55);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(goalLineX, -gh);
-    ctx.lineTo(backX - dir * cornerR, -gh);
-    ctx.quadraticCurveTo(backX, -gh, backX, -gh + cornerR);
-    ctx.lineTo(backX, gh - cornerR);
-    ctx.quadraticCurveTo(backX, gh, backX - dir * cornerR, gh);
-    ctx.lineTo(goalLineX, gh);
-
-    // Subtle net tint & goal flash
-    ctx.fillStyle =
-      side === 'LEFT' ? 'rgba(239, 68, 68, 0.09)' : 'rgba(59, 130, 246, 0.09)';
-    ctx.fill();
-    if (flashAlpha > 0) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha * 0.45})`;
-      ctx.fill();
-    }
-
-    // Crisp iconic rounded black goal bar!
-    ctx.strokeStyle = '#0b0f17';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-    ctx.restore();
-  }
-
   private drawPlayer(
     ctx: CanvasRenderingContext2D,
     p: PlayerEntitySnapshot,
     isLocal: boolean,
+    ballX: number,
+    ballY: number,
     redClub?: ClubBadge | null,
     blueClub?: ClubBadge | null
   ): void {
-    const r = PHYSICS.PLAYER_RADIUS;
-    ctx.save();
-
-    // Crisp subtle ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-    ctx.beginPath();
-    ctx.arc(p.x + 1.2, p.y + 2.2, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp Haxball-style local player indicator ring
-    if (isLocal) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r + 7.5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Progressive Champion Aura around disc for active 24h Tournament Champions!
-    const now = performance.now();
-    if (p.championStreak >= 2) {
-      drawChampionDiscAura(ctx, p.x, p.y, r, p.championStreak, now);
-    }
-
-    // Solid bold team/club jersey fill (super clean & readable!)
+    const club = p.team === 'RED' ? redClub : blueClub;
     const primary =
       p.team === 'RED'
-        ? redClub?.primaryColor || '#e5534b'
-        : blueClub?.primaryColor || '#4d82f3';
-
-    ctx.fillStyle = primary;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Subtle top specular highlight for crisp 2D polish
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.beginPath();
-    ctx.arc(p.x - r * 0.2, p.y - r * 0.22, r * 0.55, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp thick outer border inset cleanly inside physics radius (0px visual overlap!)
-    const borderW = p.kickActive || p.kickFlash ? 3.2 : 2.6;
-    ctx.strokeStyle = p.kickFlash || p.kickActive ? '#ffffff' : '#0f172a';
-    ctx.lineWidth = borderW;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r - borderW * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Inside the disc: 24h Blazing Champion Cup avatar (replaces jersey number!) OR crisp jersey number
-    if (p.championStreak > 0) {
-      drawInDiscChampionCup(ctx, p.x, p.y, r, p.championStreak, now);
-    } else {
-      ctx.font = '800 13.5px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillText(String(p.jerseyNumber ?? 10), p.x + 0.7, p.y + 1.1);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(String(p.jerseyNumber ?? 10), p.x, p.y + 0.5);
-    }
-
-    // Crisp Player Label: [TAG] Username
+        ? club?.primaryColor || '#e5534b'
+        : club?.primaryColor || '#4d82f3';
     const label = p.clubTag ? `[${p.clubTag}] ${p.username}` : p.username;
-    ctx.font = '700 11px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.fillText(label, p.x + 0.9, p.y + r + 8.5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, p.x, p.y + r + 7.5);
-
-    ctx.restore();
+    draw25DFootballer(
+      ctx,
+      {
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        vx: p.vx,
+        vy: p.vy,
+        ballX,
+        ballY,
+        primaryColor: primary,
+        secondaryColor: club?.secondaryColor ?? null,
+        isClubJersey: Boolean(club),
+        jerseyNumber: p.jerseyNumber ?? 10,
+        label,
+        drawLabel: false,
+        isLocal,
+        kickActive: p.kickActive,
+        kickFlash: p.kickFlash,
+        championStreak: p.championStreak,
+        now: performance.now(),
+      },
+      this.footballerAnims
+    );
   }
 
   private drawQuickChatBubble(
@@ -1432,27 +1594,7 @@ export class CanvasRenderer {
     y: number,
     theme: StadiumThemeId
   ): void {
-    const r = PHYSICS.BALL_RADIUS;
-    ctx.save();
-
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-    ctx.beginPath();
-    ctx.arc(x + 1.2, y + 2, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = theme === 'snow_pitch' ? '#fb923c' : '#ffffff';
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp thick black outline inset strictly inside physics radius (pixel-perfect ball-disc contact!)
-    const ballBorderW = 2.2;
-    ctx.strokeStyle = '#0b0f17';
-    ctx.lineWidth = ballBorderW;
-    ctx.beginPath();
-    ctx.arc(x, y, r - ballBorderW * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    draw3DRollingBall(ctx, x, y, this.ballRollX, this.ballRollY, theme, this.ballAltitude);
   }
 
   private drawGoalBanner(
@@ -1460,33 +1602,79 @@ export class CanvasRenderer {
     goal: NonNullable<GameSnapshot['lastGoal']>
   ): void {
     ctx.save();
+    const now = performance.now();
     const isRed = goal.scoringTeam === 'RED';
-    const title = goal.isGoldenGoal ? 'ALTIN GOL!' : 'GOL!';
+    const accent = goal.isGoldenGoal ? '#facc15' : isRed ? '#ef4444' : '#3b82f6';
+    const accentLight = goal.isGoldenGoal ? '#fef08a' : isRed ? '#fca5a5' : '#93c5fd';
+    const title = goal.isGoldenGoal ? 'ALTIN GOL!' : 'GOOOOL!';
     const subtitle = goal.isOwnGoal
-      ? `Kendi Kalesine (${goal.scorerName})`
+      ? `Kendi Kalesine • ${goal.scorerName}`
       : goal.assistName
-        ? `${goal.scorerName}  •  Asist: ${goal.assistName}`
+        ? `${goal.scorerName}   •   Asist: ${goal.assistName}`
         : goal.scorerName;
 
-    const boxW = 380;
-    const boxH = 92;
-    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
-    this.roundRect(ctx, -boxW / 2, -boxH / 2 - 42, boxW, boxH, 16);
+    const boxW = 430;
+    const boxH = 98;
+    const bx = -boxW / 2;
+    const by = -boxH / 2 - 46;
+
+    // Outer broadcast glow
+    ctx.shadowColor = `${accent}99`;
+    ctx.shadowBlur = 28;
+
+    // Angled esports broadcast frame
+    const cut = 18;
+    ctx.beginPath();
+    ctx.moveTo(bx + cut, by);
+    ctx.lineTo(bx + boxW - cut, by);
+    ctx.lineTo(bx + boxW, by + boxH / 2);
+    ctx.lineTo(bx + boxW - cut, by + boxH);
+    ctx.lineTo(bx + cut, by + boxH);
+    ctx.lineTo(bx, by + boxH / 2);
+    ctx.closePath();
+
+    const bgGrad = ctx.createLinearGradient(bx, by, bx + boxW, by + boxH);
+    bgGrad.addColorStop(0, 'rgba(7, 12, 24, 0.94)');
+    bgGrad.addColorStop(0.5, 'rgba(13, 21, 38, 0.96)');
+    bgGrad.addColorStop(1, 'rgba(7, 12, 24, 0.94)');
+    ctx.fillStyle = bgGrad;
     ctx.fill();
 
-    ctx.strokeStyle = goal.isGoldenGoal ? '#facc15' : isRed ? '#ef4444' : '#3b82f6';
-    ctx.lineWidth = 3;
+    // Animated diagonal metallic sheen sweep clipped inside the banner
+    ctx.save();
+    ctx.clip();
+    ctx.shadowBlur = 0;
+    const sweepPos = ((now * 0.28) % (boxW + 180)) - 90;
+    const sheen = ctx.createLinearGradient(bx + sweepPos - 55, by, bx + sweepPos + 55, by + boxH);
+    sheen.addColorStop(0, 'rgba(255,255,255,0)');
+    sheen.addColorStop(0.5, 'rgba(255,255,255,0.12)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(bx, by, boxW, boxH);
+
+    // Top & bottom team accent glow bars
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx + 42, by, boxW - 84, 3.5);
+    ctx.fillRect(bx + 70, by + boxH - 3.5, boxW - 140, 3.5);
+    ctx.restore();
+
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
+    // Bold esports typography
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 34px Inter, system-ui, sans-serif';
-    ctx.fillStyle = goal.isGoldenGoal ? '#facc15' : isRed ? '#f87171' : '#60a5fa';
-    ctx.fillText(title, 0, -56);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillText(title, 1.5, by + 39);
+    ctx.fillStyle = accentLight;
+    ctx.fillText(title, 0, by + 37);
 
-    ctx.font = '600 15px Inter, system-ui, sans-serif';
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillText(subtitle, 0, -18);
+    ctx.font = '700 14.5px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(subtitle, 0, by + 72);
     ctx.restore();
   }
 
@@ -1497,25 +1685,32 @@ export class CanvasRenderer {
     goal: NonNullable<GameSnapshot['lastGoal']>
   ): void {
     ctx.save();
-    ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
-    this.roundRect(ctx, x, y, 220, 36, 10);
+    const label = `REC  •  GOL TEKRARI  •  ${goal.scorerName}`;
+    ctx.font = '800 12px Inter, system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const boxW = Math.max(230, textW + 46);
+
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
+    this.roundRect(ctx, x, y, boxW, 36, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.8)';
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    if (Math.floor(performance.now() / 350) % 2 === 0) {
+    if (Math.floor(performance.now() / 320) % 2 === 0) {
+      ctx.shadowColor = 'rgba(239, 68, 68, 0.9)';
+      ctx.shadowBlur = 8;
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(x + 17, y + 18, 5.5, 0, Math.PI * 2);
+      ctx.arc(x + 18, y + 18, 5.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
     }
 
-    ctx.font = '800 12px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(`GOL TEKRARI  •  ${goal.scorerName}`, x + 30, y + 18);
+    ctx.fillText(label, x + 32, y + 18);
     ctx.restore();
   }
 

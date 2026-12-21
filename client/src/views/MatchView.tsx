@@ -40,6 +40,7 @@ import { GameHUD } from '../components/GameHUD';
 import { GameCanvas } from '../game/GameCanvas';
 import type { CameraZoomMode } from '../game/CanvasRenderer';
 import { RoomChatBox } from '../components/RoomChatBox';
+import { CustomRoomLobby } from '../components/CustomRoomLobby';
 import { LeagueCrest } from '../components/LeagueCrest';
 import { ChampionCupBadge } from '../components/ChampionCupBadge';
 import { soundEngine } from '../audio/SoundEngine';
@@ -72,10 +73,32 @@ export function MatchView({
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatFocusTrigger, setChatFocusTrigger] = useState(0);
-  const [muted, setMuted] = useState(soundEngine.isMuted());
   const [matchSummary, setMatchSummary] = useState<MatchEndSummary | null>(null);
   const [fps, setFps] = useState<number>(60);
-  const [cameraZoom, setCameraZoom] = useState<CameraZoomMode>('close');
+  const [cameraZoom, setCameraZoom] = useState<CameraZoomMode>(() => {
+    try {
+      const saved = localStorage.getItem('haxarena_zoom');
+      if (saved === '1' || saved === '2' || saved === '3' || saved === '4') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return '2';
+  });
+  const handleSelectZoom = useCallback((lvl: CameraZoomMode) => {
+    setCameraZoom(lvl);
+    try {
+      localStorage.setItem('haxarena_zoom', lvl);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [shakeEnabled, setShakeEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('haxarena_shake') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [warmupMode, setWarmupMode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [pickSecLeft, setPickSecLeft] = useState<number>(PICK_PHASE_DURATION_SEC);
@@ -162,10 +185,24 @@ export function MatchView({
     };
   }, [socket]);
 
-  const handleToggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundEngine.setMuted(next);
+  // Live stadium crowd atmosphere while inside a match room
+  useEffect(() => {
+    soundEngine.startAmbience(room.config.stadiumTheme || 'street_cage');
+    return () => {
+      soundEngine.stopAmbience();
+    };
+  }, [room.config.stadiumTheme]);
+
+  const handleToggleShake = () => {
+    setShakeEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('haxarena_shake', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const handleOpenChatHotkey = useCallback(() => {
@@ -285,11 +322,9 @@ export function MatchView({
         pingMs={pingMs}
         fps={fps}
         cameraZoom={cameraZoom}
-        onCycleZoom={() =>
-          setCameraZoom((z) => (z === 'close' ? 'normal' : z === 'normal' ? 'wide' : 'close'))
-        }
-        muted={muted}
-        onToggleMute={handleToggleMute}
+        onSelectZoom={handleSelectZoom}
+        shakeEnabled={shakeEnabled}
+        onToggleShake={handleToggleShake}
         onOpenHowToPlay={onOpenHowToPlay}
         onLeaveRoom={onLeaveRoom}
       />
@@ -300,9 +335,11 @@ export function MatchView({
           <GameCanvas
             socket={socket}
             stadiumSize={room.config.stadiumSize}
-            stadiumTheme={room.config.stadiumTheme || 'night_arena'}
+            stadiumTheme={room.config.stadiumTheme || 'street_cage'}
             localPlayerId={localPlayerId}
             cameraZoom={cameraZoom}
+            onSelectZoom={handleSelectZoom}
+            shakeEnabled={shakeEnabled}
             redClub={room.config.redClub}
             blueClub={room.config.blueClub}
             canControl={canControl}
@@ -362,8 +399,29 @@ export function MatchView({
             </div>
           )}
 
-          {/* Esports "KIRMIZI VS MAVİ" Pre-Match Lobby Overlay */}
-          {room.phase === 'WAITING' && !matchSummary && !warmupMode && (
+          {/* Dedicated Drag-and-Drop Custom Room Lobby (Host controls, Center Spectators, Bot Add & Live Chat) */}
+          {room.phase === 'WAITING' &&
+            !matchSummary &&
+            !warmupMode &&
+            room.config.mode === 'CUSTOM' &&
+            !room.config.autoPlay && (
+              <CustomRoomLobby
+                socket={socket}
+                room={room}
+                localPlayerId={localPlayerId}
+                isHost={isHost}
+                messages={messages}
+                onSendChat={handleSendChat}
+                onEnterWarmup={() => setWarmupMode(true)}
+                onLeaveRoom={onLeaveRoom}
+              />
+            )}
+
+          {/* Esports "KIRMIZI VS MAVİ" Pre-Match Lobby Overlay (CvC / Auto-Play / Tournament / Ranked) */}
+          {room.phase === 'WAITING' &&
+            !matchSummary &&
+            !warmupMode &&
+            !(room.config.mode === 'CUSTOM' && !room.config.autoPlay) && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#060a12]/72 backdrop-blur-sm p-4 overflow-y-auto">
               <div className="relative w-full max-w-4xl overflow-hidden rounded-3xl border border-white/15 bg-gradient-to-b from-[#10182a]/95 via-[#0c1322]/95 to-[#090e1a]/95 shadow-2xl">
                 {/* Red -> Gold -> Blue top metallic hairline */}
@@ -664,7 +722,7 @@ export function MatchView({
                       </select>
 
                       <select
-                        value={room.config.stadiumTheme || 'night_arena'}
+                        value={room.config.stadiumTheme || 'street_cage'}
                         onChange={(e) =>
                           socket.emit('room:updateConfig', {
                             stadiumTheme: e.target.value as StadiumThemeId,

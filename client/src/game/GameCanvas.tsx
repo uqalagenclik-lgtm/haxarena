@@ -3,15 +3,12 @@ import type {
   ClubBadge,
   GameSnapshot,
   InputState,
-  QuickChatId,
   RoomChatMessage,
   StadiumSize,
   StadiumThemeId,
-  TeamQuickChatEvent,
 } from '@haxarena/shared';
 import { CanvasRenderer, type CameraZoomMode } from './CanvasRenderer';
 import type { TypedSocket } from '../services/socket';
-import { soundEngine } from '../audio/SoundEngine';
 
 interface GameCanvasProps {
   socket: TypedSocket | null;
@@ -19,6 +16,8 @@ interface GameCanvasProps {
   stadiumTheme: StadiumThemeId;
   localPlayerId: string | null;
   cameraZoom?: CameraZoomMode;
+  onSelectZoom?: (zoom: CameraZoomMode) => void;
+  shakeEnabled?: boolean;
   redClub?: ClubBadge | null;
   blueClub?: ClubBadge | null;
   canControl: boolean;
@@ -40,19 +39,15 @@ const GAME_KEYS = new Set([
   'KeyZ',
 ]);
 
-const QUICK_CHAT_KEY_MAP: Record<string, QuickChatId> = {
-  Digit1: 1,
-  Numpad1: 1,
-  Digit2: 2,
-  Numpad2: 2,
-  Digit3: 3,
-  Numpad3: 3,
-  Digit4: 4,
-  Numpad4: 4,
-  Digit5: 5,
-  Numpad5: 5,
-  Digit6: 6,
-  Numpad6: 6,
+const CAMERA_ZOOM_KEY_MAP: Record<string, CameraZoomMode> = {
+  Digit1: '1',
+  Numpad1: '1',
+  Digit2: '2',
+  Numpad2: '2',
+  Digit3: '3',
+  Numpad3: '3',
+  Digit4: '4',
+  Numpad4: '4',
 };
 
 function isTextInputFocused(): boolean {
@@ -72,7 +67,9 @@ export function GameCanvas({
   stadiumSize,
   stadiumTheme,
   localPlayerId,
-  cameraZoom = 'close',
+  cameraZoom = '2',
+  onSelectZoom,
+  shakeEnabled = true,
   redClub,
   blueClub,
   canControl,
@@ -81,6 +78,10 @@ export function GameCanvas({
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CanvasRenderer>(new CanvasRenderer());
+
+  useEffect(() => {
+    rendererRef.current.setShakeEnabled(shakeEnabled);
+  }, [shakeEnabled]);
   const keysRef = useRef<Set<string>>(new Set());
   const lastInputRef = useRef<InputState>({
     up: false,
@@ -100,23 +101,16 @@ export function GameCanvas({
       renderer.pushSnapshot(snap);
     };
 
-    const handleQuickChat = (ev: TeamQuickChatEvent) => {
-      renderer.pushQuickChat(ev);
-      soundEngine.playQuickChat();
-    };
-
     const handleRoomChatBubble = (msg: RoomChatMessage) => {
-      if (msg.isTeamOnly) return; // quickChat already draws the cyan TAKIM bubble
+      if (msg.isTeamOnly) return;
       if (!msg.senderId || (msg.team !== 'RED' && msg.team !== 'BLUE')) return;
       renderer.pushChatBubble(msg.senderId, msg.content, msg.team, false, 2000);
     };
 
     socket.on('game:snapshot', handleSnapshot);
-    socket.on('game:quickChat', handleQuickChat);
     socket.on('chat:message', handleRoomChatBubble);
     return () => {
       socket.off('game:snapshot', handleSnapshot);
-      socket.off('game:quickChat', handleQuickChat);
       socket.off('chat:message', handleRoomChatBubble);
     };
   }, [socket]);
@@ -183,13 +177,11 @@ export function GameCanvas({
         return;
       }
 
-      // Team-only tactical quick comms (keys 1-6)
-      const quickId = QUICK_CHAT_KEY_MAP[e.code];
-      if (quickId && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
+      // Instant camera zoom hotkeys (keys 1, 2, 3, 4)
+      const zoomLevel = CAMERA_ZOOM_KEY_MAP[e.code];
+      if (zoomLevel && onSelectZoom && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
         e.preventDefault();
-        if (canControl) {
-          socket.emit('game:quickChat', quickId);
-        }
+        onSelectZoom(zoomLevel);
         return;
       }
 
@@ -225,7 +217,7 @@ export function GameCanvas({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [socket, canControl, onOpenChatHotkey]);
+  }, [socket, canControl, onOpenChatHotkey, onSelectZoom]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

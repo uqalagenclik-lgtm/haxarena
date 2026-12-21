@@ -1,5 +1,5 @@
 import { X, Keyboard, Shield, Trophy, Users } from 'lucide-react';
-import { LEAGUES, TEAM_QUICK_CHATS } from '@haxarena/shared';
+import { LEAGUES } from '@haxarena/shared';
 
 interface HowToPlayModalProps {
   open: boolean;
@@ -78,21 +78,26 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
               </div>
               <div className="rounded-lg bg-slate-950/60 p-3 border border-slate-800/80 sm:col-span-2">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-slate-400">Hızlı Takım İletişimi (1–6)</span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                    Yalnızca Kendi Takımın Görür
+                  <span className="text-xs text-slate-400">Kamera Yakınlığı (1–4)</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    Anında Kamera Açısı Değiştir
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {TEAM_QUICK_CHATS.map((q) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { key: '1', label: 'En Yakın' },
+                    { key: '2', label: 'Yakın' },
+                    { key: '3', label: 'Orta' },
+                    { key: '4', label: 'Geniş' },
+                  ].map((z) => (
                     <div
-                      key={q.id}
+                      key={z.key}
                       className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-xs"
                     >
-                      <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300 border border-slate-700">
-                        {q.id}
+                      <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-300 border border-slate-700">
+                        {z.key}
                       </kbd>
-                      <span className="font-semibold text-white">{q.text}</span>
+                      <span className="font-semibold text-white">{z.label}</span>
                     </div>
                   ))}
                 </div>

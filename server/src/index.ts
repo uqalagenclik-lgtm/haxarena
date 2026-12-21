@@ -11,6 +11,7 @@ import { profileRouter } from './routes/profileRoutes';
 import { leaderboardRouter } from './routes/leaderboardRoutes';
 import { clubRouter } from './routes/clubRoutes';
 import { friendRouter } from './routes/friendRoutes';
+import { questRouter } from './routes/questRoutes';
 import { createAdminRouter } from './routes/adminRoutes';
 import { setupSocketServer } from './socket/socketHandler';
 import { seasonService } from './game/SeasonService';
@@ -35,6 +36,7 @@ app.use('/api/profile', profileRouter);
 app.use('/api/leaderboard', leaderboardRouter);
 app.use('/api/clubs', clubRouter);
 app.use('/api/friends', friendRouter);
+app.use('/api/quests', questRouter);
 
 const httpServer = http.createServer(app);
 httpServer.on('connection', (sock) => {

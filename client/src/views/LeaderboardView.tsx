@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Trophy, Shield, RefreshCw, Calendar } from 'lucide-react';
+import { Trophy, Shield, RefreshCw, Calendar, Crown } from 'lucide-react';
 import {
   CHAMPION_RANK_INDEX,
+  getRankStep,
   type ClubSummary,
   type LeaderboardEntry,
   type RankedMode,
   type SeasonInfo,
 } from '@haxarena/shared';
 import { api } from '../services/api';
+import { LeagueCrest } from '../components/LeagueCrest';
 import { RankBadge } from '../components/RankBadge';
 import { ChampionCupBadge } from '../components/ChampionCupBadge';
 
@@ -107,7 +109,88 @@ export function LeaderboardView({ onInspectPlayer }: LeaderboardViewProps) {
       </div>
 
       {tab !== 'clubs' ? (
-        <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#0e1524]">
+        <div className="space-y-5">
+          {/* 3D ESPORTS TOP-3 PODIUM SHOWCASE */}
+          {!loading && players.length >= 1 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              {[players[1], players[0], players[2]].map((p, slotIdx) => {
+                if (!p) return <div key={slotIdx} className="hidden md:block" />;
+                const isFirst = p.rank === 1;
+                const isSecond = p.rank === 2;
+                const step = getRankStep(p.rankIndex);
+                const isChamp = p.rankIndex === CHAMPION_RANK_INDEX;
+                const accent = isFirst ? '#facc15' : isSecond ? '#cbd5e1' : '#fb923c';
+
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onInspectPlayer?.(p.username)}
+                    className={`hax-card-3d relative overflow-hidden rounded-2xl border p-5 text-center transition hover:-translate-y-1 ${
+                      isFirst
+                        ? 'order-first md:order-none border-amber-400/55 bg-gradient-to-b from-amber-500/[0.15] via-[#11192c] to-[#0a101d] md:pb-7 shadow-xl shadow-amber-500/10'
+                        : isSecond
+                          ? 'border-slate-400/35 bg-gradient-to-b from-slate-400/[0.10] via-[#0f1728] to-[#0a101d]'
+                          : 'border-orange-400/35 bg-gradient-to-b from-orange-500/[0.10] via-[#0f1728] to-[#0a101d]'
+                    }`}
+                  >
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-0 h-0.5"
+                      style={{
+                        background: `linear-gradient(90deg, transparent, ${accent}, transparent)`,
+                      }}
+                    />
+                    <div className="flex items-center justify-between text-[11px] font-black mb-2">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border"
+                        style={{
+                          color: accent,
+                          borderColor: `${accent}55`,
+                          backgroundColor: `${accent}18`,
+                        }}
+                      >
+                        {isFirst && <Crown className="h-3 w-3" />}#{p.rank}
+                      </span>
+                      <span className="font-mono text-slate-400">
+                        {isChamp ? `${p.mmr} MMR` : `${p.rp} RP`}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col items-center">
+                      <LeagueCrest
+                        leagueId={step.league.id}
+                        division={step.division}
+                        size={isFirst ? 'lg' : 'md'}
+                        showDivision
+                      />
+                      <div className="mt-3 flex items-center justify-center gap-1.5">
+                        <span
+                          className="text-base font-black truncate max-w-[170px]"
+                          style={{ color: p.equippedNameColor || '#ffffff' }}
+                        >
+                          {p.clubTag ? `[${p.clubTag}] ` : ''}
+                          {p.username}
+                        </span>
+                        <ChampionCupBadge streak={p.championStreak} />
+                      </div>
+                      {p.equippedTitle && (
+                        <div className="mt-1 inline-flex items-center rounded-md border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
+                          {p.equippedTitle}
+                        </div>
+                      )}
+                      <div className="mt-1 text-xs font-semibold text-slate-400">
+                        {step.label} •{' '}
+                        <span className="text-emerald-400">{p.wins}G</span> /{' '}
+                        <span className="text-rose-400">{p.losses}M</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="hax-card-3d overflow-x-auto rounded-2xl border border-slate-800/90 bg-[#0d1424]">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
@@ -232,6 +315,7 @@ export function LeaderboardView({ onInspectPlayer }: LeaderboardViewProps) {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#0e1524]">

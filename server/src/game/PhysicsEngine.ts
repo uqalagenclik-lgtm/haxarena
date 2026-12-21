@@ -96,6 +96,7 @@ export class PhysicsEngine {
   private lastTouch: TouchRecord | null = null;
   private prevTouch: TouchRecord | null = null;
   private elapsedTicks = 0;
+  private lastCountdownSec = -1;
   private impactCounter = 0;
   private pendingImpacts: VisualImpactEvent[] = [];
   private callbacks: PhysicsCallbacks;
@@ -248,6 +249,7 @@ export class PhysicsEngine {
     this.isOvertime = false;
     this.lastGoal = null;
     this.elapsedTicks = 0;
+    this.lastCountdownSec = -1;
     this.tick = 0;
     this.pendingImpacts = [];
     for (const p of this.players.values()) {
@@ -433,6 +435,11 @@ export class PhysicsEngine {
 
     if (!this.isFreePractice && this.phase === 'PLAYING' && this.timeLimitSec > 0) {
       this.timeRemainingSec = Math.max(0, this.timeRemainingSec - 1 / PHYSICS.TICK_RATE);
+      const ceilSec = Math.ceil(this.timeRemainingSec);
+      if (ceilSec >= 1 && ceilSec <= 10 && ceilSec !== this.lastCountdownSec) {
+        this.lastCountdownSec = ceilSec;
+        this.callbacks.onSound(ceilSec <= 3 ? 'countdown_final' : 'countdown');
+      }
       if (this.timeRemainingSec <= 0) {
         if (this.redScore !== this.blueScore) {
           const winner: Team = this.redScore > this.blueScore ? 'RED' : 'BLUE';
@@ -443,7 +450,7 @@ export class PhysicsEngine {
         } else {
           this.isOvertime = true;
           this.phase = 'OVERTIME';
-          this.callbacks.onSound('whistle');
+          this.callbacks.onSound('overtime');
         }
       }
     }
@@ -872,6 +879,7 @@ export class PhysicsEngine {
       player.saves++;
       player.lastSaveTick = this.tick;
       player.lastInterceptionTick = this.tick;
+      this.callbacks.onSound('save');
       return;
     }
 
@@ -919,12 +927,19 @@ export class PhysicsEngine {
     let isOwnGoal = false;
     let celebration: GoalCelebrationId = 'confetti';
 
+    let isHatTrickGoal = false;
+
     if (this.lastTouch) {
       if (this.lastTouch.team === scoringTeam) {
         scorerName = this.lastTouch.username;
         celebration = this.lastTouch.celebration;
         const scorer = this.players.get(this.lastTouch.playerId);
-        if (scorer) scorer.goals++;
+        if (scorer) {
+          scorer.goals++;
+          if (scorer.goals >= 3 && scorer.goals % 3 === 0) {
+            isHatTrickGoal = true;
+          }
+        }
 
         if (
           this.prevTouch &&
@@ -962,7 +977,13 @@ export class PhysicsEngine {
       celebration,
       intensity: 2,
     });
-    this.callbacks.onSound('goal');
+    if (this.isOvertime) {
+      this.callbacks.onSound('golden_goal');
+    } else if (isHatTrickGoal) {
+      this.callbacks.onSound('hat_trick');
+    } else {
+      this.callbacks.onSound('goal');
+    }
     this.callbacks.onGoal(goalInfo);
   }
 

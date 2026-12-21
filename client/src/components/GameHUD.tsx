@@ -1,10 +1,9 @@
 import {
+  Activity,
   Eye,
   Flame,
   HelpCircle,
   LogOut,
-  Volume2,
-  VolumeX,
   Wifi,
   Copy,
   Check,
@@ -14,6 +13,7 @@ import { useState } from 'react';
 import type { RoomState, UserProfile } from '@haxarena/shared';
 import type { CameraZoomMode } from '../game/CanvasRenderer';
 import { RankBadge } from './RankBadge';
+import { AudioMixerControl } from './AudioMixerControl';
 
 interface GameHUDProps {
   user: UserProfile;
@@ -25,9 +25,9 @@ interface GameHUDProps {
   pingMs: number;
   fps?: number;
   cameraZoom?: CameraZoomMode;
-  onCycleZoom?: () => void;
-  muted: boolean;
-  onToggleMute: () => void;
+  onSelectZoom?: (zoom: CameraZoomMode) => void;
+  shakeEnabled?: boolean;
+  onToggleShake?: () => void;
   onOpenHowToPlay: () => void;
   onLeaveRoom: () => void;
 }
@@ -49,9 +49,9 @@ export function GameHUD({
   pingMs,
   fps,
   cameraZoom,
-  onCycleZoom,
-  muted,
-  onToggleMute,
+  onSelectZoom,
+  shakeEnabled = true,
+  onToggleShake,
   onOpenHowToPlay,
   onLeaveRoom,
 }: GameHUDProps) {
@@ -75,7 +75,7 @@ export function GameHUD({
       : [...(user.modeRatings ?? [])].sort((a, b) => b.rankIndex - a.rankIndex || b.rp - a.rp)[0];
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-[#0b111e]/95 px-3 sm:px-5 py-2.5 backdrop-blur">
+    <header className="relative z-40 hax-glass-bar flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-b from-[#0e1628]/95 to-[#090e1a]/95 px-3 sm:px-5 py-2.5 backdrop-blur-xl">
       {/* Left: Player Rank Badge & League Name */}
       <div className="flex items-center gap-2.5 min-w-0">
         <RankBadge
@@ -87,17 +87,30 @@ export function GameHUD({
           showMmr={!user.isGuest}
           size="md"
         />
-        <span
-          className="hidden md:inline-block truncate text-xs font-medium"
-          style={{ color: user.equippedNameColor || '#94a3b8' }}
-        >
-          {user.club ? `[${user.club.tag}] ` : ''}
-          {user.username}
-        </span>
+        <div className="hidden md:flex flex-col min-w-0">
+          <span
+            className="truncate text-xs font-semibold leading-tight"
+            style={{ color: user.equippedNameColor || '#e2e8f0' }}
+          >
+            {user.club ? `[${user.club.tag}] ` : ''}
+            {user.username}
+          </span>
+          {user.equippedTitle && (
+            <span className="truncate text-[10px] font-bold uppercase tracking-wider text-amber-300/85 leading-tight">
+              {user.equippedTitle}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Center: Red / Blue Scoreboard & Countdown Timer */}
-      <div className="flex items-center gap-2 sm:gap-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3 sm:px-4 py-1.5 shadow-inner">
+      {/* Center: 3D Broadcast Glass Scoreboard & Countdown Timer */}
+      <div
+        className="flex items-center gap-2 sm:gap-3 rounded-xl border border-white/15 bg-gradient-to-b from-[#131d33] to-[#080d18] px-3.5 sm:px-4 py-1.5"
+        style={{
+          boxShadow:
+            'inset 0 1px 0 rgba(255,255,255,0.12), 0 6px 18px rgba(0,0,0,0.55)',
+        }}
+      >
         <div className="flex items-center gap-2">
           <span
             className="h-3 w-3 rounded-full shadow-sm"
@@ -119,7 +132,15 @@ export function GameHUD({
           ) : room.config.mode === 'PRACTICE' && room.config.practiceType === 'FREE' ? (
             <span className="text-xs font-semibold text-emerald-400">SERBEST</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-slate-100 tabular-nums">
+            <span
+              className={`text-sm font-bold font-mono tabular-nums transition ${
+                room.phase === 'PLAYING' && timeRemainingSec > 0 && timeRemainingSec <= 10
+                  ? timeRemainingSec <= 3
+                    ? 'text-rose-400 animate-pulse drop-shadow-[0_0_8px_rgba(251,113,133,0.9)]'
+                    : 'text-amber-300 animate-pulse drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]'
+                  : 'text-slate-100'
+              }`}
+            >
               {formatTime(timeRemainingSec)}
             </span>
           )}
@@ -174,18 +195,27 @@ export function GameHUD({
           <span className="hidden sm:inline">Nasıl Oynanır</span>
         </button>
 
-        {onCycleZoom && cameraZoom && (
-          <button
-            type="button"
-            onClick={onCycleZoom}
-            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1.5 text-xs font-semibold text-slate-300 hover:border-slate-700 hover:text-white transition"
-            title="Kamera Yakınlığı Değiştir"
+        {onSelectZoom && cameraZoom && (
+          <div
+            className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
+            title="Kamera Yakınlığı (1: En Yakın • 2: Yakın • 3: Orta • 4: Geniş)"
           >
-            <ZoomIn className="h-3.5 w-3.5 text-emerald-400" />
-            <span>
-              {cameraZoom === 'close' ? 'Yakın' : cameraZoom === 'normal' ? 'Normal' : 'Geniş'}
-            </span>
-          </button>
+            <ZoomIn className="h-3.5 w-3.5 text-emerald-400 mx-1.5" />
+            {(['1', '2', '3', '4'] as CameraZoomMode[]).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => onSelectZoom(lvl)}
+                className={`h-6 w-6 rounded-md text-xs font-bold transition ${
+                  cameraZoom === lvl
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
         )}
 
         {typeof fps === 'number' && (
@@ -227,15 +257,23 @@ export function GameHUD({
           <span className="font-mono">{room.spectatorCount}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleMute}
-          className="rounded-lg border border-slate-800 bg-slate-900/80 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white transition"
-          title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
-          aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
-        >
-          {muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4" />}
-        </button>
+        {onToggleShake && (
+          <button
+            type="button"
+            onClick={onToggleShake}
+            className={`rounded-lg border p-1.5 transition ${
+              shakeEnabled
+                ? 'border-amber-400/40 bg-amber-400/15 text-amber-300 hover:bg-amber-400/25'
+                : 'border-slate-800 bg-slate-900/80 text-slate-500 hover:bg-slate-800 hover:text-slate-300'
+            }`}
+            title={shakeEnabled ? 'Ekran Sarsıntısı: Açık (Kapatmak için tıkla)' : 'Ekran Sarsıntısı: Kapalı (Açmak için tıkla)'}
+            aria-label="Ekran Sarsıntısı"
+          >
+            <Activity className="h-4 w-4" />
+          </button>
+        )}
+
+        <AudioMixerControl placement="down" />
 
         <button
           type="button"

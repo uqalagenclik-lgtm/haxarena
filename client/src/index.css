@@ -103,3 +103,16 @@
 .hax-flame-pulse {
   animation: hax-flame-pulse 1.9s ease-in-out infinite;
 }
+
+.hax-card-3d {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 10px 26px -10px rgba(0, 0, 0, 0.65);
+}
+
+.hax-glass-bar {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 8px 24px -8px rgba(0, 0, 0, 0.72);
+}

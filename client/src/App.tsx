@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Award,
+  Gift,
   HelpCircle,
   LogOut,
   Megaphone,
@@ -19,6 +21,8 @@ import {
   type GlobalChatMessage,
   type PartyInviteDTO,
   type PartyState,
+  type ProgressionOverviewDTO,
+  type ProgressionUnlockNotice,
   type QueueStatus,
   type RoomState,
   type RoomSummary,
@@ -43,6 +47,9 @@ import { HowToPlayModal } from './components/HowToPlayModal';
 import { FriendsPartyModal } from './components/FriendsPartyModal';
 import { RankBadge } from './components/RankBadge';
 import { ChampionCupBadge } from './components/ChampionCupBadge';
+import { AudioMixerControl } from './components/AudioMixerControl';
+import { QuestsModal } from './components/QuestsModal';
+import { soundEngine } from './audio/SoundEngine';
 
 const EMPTY_QUEUE: QueueStatus = {
   inQueue: false,
@@ -75,6 +82,10 @@ export default function App() {
   const [incomingFriendReqs, setIncomingFriendReqs] = useState(0);
 
   const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const [questsOpen, setQuestsOpen] = useState(false);
+  const [questsInitialTab, setQuestsInitialTab] = useState<'daily' | 'achievements' | 'titles'>('daily');
+  const [progression, setProgression] = useState<ProgressionOverviewDTO | null>(null);
+  const [progressionToasts, setProgressionToasts] = useState<ProgressionUnlockNotice[]>([]);
   const [homeMenuHidden, setHomeMenuHidden] = useState(false);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [systemAnnouncement, setSystemAnnouncement] = useState<SystemAnnouncementDTO | null>(null);
@@ -92,6 +103,16 @@ export default function App() {
       const res = await api.getFriends();
       setFriendsOnlineCount(res.friends.filter((f) => f.status !== 'OFFLINE').length);
       setIncomingFriendReqs(res.requests.filter((r) => r.direction === 'INCOMING').length);
+    } catch {
+      // ignore if guest or offline
+    }
+  };
+
+  const refreshProgression = async () => {
+    if (!getAuthToken()) return;
+    try {
+      const res = await api.getMyProgression();
+      setProgression(res.progression);
     } catch {
       // ignore if guest or offline
     }
@@ -146,6 +167,21 @@ export default function App() {
 
     s.on('profile:updated', (updatedProfile) => {
       setUser(updatedProfile);
+      if (!updatedProfile.isGuest) {
+        void refreshProgression();
+      }
+    });
+
+    s.on('progression:notify', (notices) => {
+      if (!notices || notices.length === 0) return;
+      soundEngine.play('quest_complete');
+      setProgressionToasts((prev) => [...prev, ...notices].slice(-4));
+      void refreshProgression();
+      for (const n of notices) {
+        window.setTimeout(() => {
+          setProgressionToasts((curr) => curr.filter((x) => x.id !== n.id));
+        }, 7000);
+      }
     });
 
     s.on('globalChat:message', (msg) => {
@@ -201,6 +237,7 @@ export default function App() {
       });
       if (authPayload.token) {
         void refreshFriendCounts();
+        void refreshProgression();
       }
     });
     pingIntervalRef.current = window.setInterval(measurePing, 3000);
@@ -285,6 +322,9 @@ export default function App() {
     setParty(null);
     setIncomingPartyInvite(null);
     setQueueStatus(EMPTY_QUEUE);
+    setProgression(null);
+    setProgressionToasts([]);
+    setQuestsOpen(false);
     setUser(null);
   };
 
@@ -332,6 +372,58 @@ export default function App() {
     );
   }
 
+  const progressionToastStack = progressionToasts.length > 0 && (
+    <div className="fixed top-16 right-4 z-[60] flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none">
+      {progressionToasts.map((toast) => (
+        <div
+          key={toast.id}
+          onClick={() => {
+            setProgressionToasts((curr) => curr.filter((x) => x.id !== toast.id));
+            if (!activeRoom) {
+              setQuestsInitialTab(toast.kind === 'ACHIEVEMENT' ? 'achievements' : 'daily');
+              setQuestsOpen(true);
+            }
+          }}
+          className="pointer-events-auto cursor-pointer relative overflow-hidden rounded-2xl border bg-gradient-to-br from-[#131d33]/98 via-[#0d1527]/98 to-[#080d18]/98 p-3.5 shadow-2xl backdrop-blur-xl transition hover:brightness-110"
+          style={{
+            borderColor: `${toast.accentColor}88`,
+            boxShadow: `0 12px 32px rgba(0,0,0,0.65), 0 0 18px -6px ${toast.accentColor}88`,
+          }}
+        >
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
+            style={{ backgroundColor: toast.accentColor }}
+          />
+          <div className="flex items-start gap-2.5">
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor: `${toast.accentColor}22`,
+                borderColor: `${toast.accentColor}66`,
+                color: toast.accentColor,
+              }}
+            >
+              {toast.kind === 'ACHIEVEMENT' ? (
+                <Award className="h-4 w-4" />
+              ) : (
+                <Gift className="h-4 w-4" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-black text-white leading-tight">{toast.title}</div>
+              <div className="mt-0.5 text-[11px] text-slate-300 leading-snug">{toast.subtitle}</div>
+              {toast.xpReward ? (
+                <div className="mt-1 font-mono text-[10px] font-black text-amber-300">
+                  +{toast.xpReward} Arena XP
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   if (activeRoom) {
     return (
       <>
@@ -344,6 +436,7 @@ export default function App() {
           onOpenHowToPlay={() => setHowToPlayOpen(true)}
           onLeaveRoom={handleLeaveRoom}
         />
+        {progressionToastStack}
         <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />
       </>
     );
@@ -372,18 +465,24 @@ export default function App() {
     <div className="h-screen flex flex-col bg-[#080d17] text-slate-100 overflow-hidden">
       {/* SLEEK HORIZONTAL TOP GAME BAR (hidden completely when ESC pure-play mode is active on Home) */}
       {!isPureHomePitch && (
-      <header className="shrink-0 z-30 border-b border-white/10 bg-[#0b111f]/95 backdrop-blur-xl">
+      <header className="hax-glass-bar shrink-0 z-30 border-b border-white/10 bg-gradient-to-b from-[#0f1729]/95 to-[#090f1d]/95 backdrop-blur-xl">
         <div className="flex h-14 items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-6 h-full overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('home')}
-              className="flex items-center gap-2 text-lg font-black tracking-wider text-white shrink-0"
+              className="flex items-center gap-2.5 text-lg font-black tracking-wider text-white shrink-0 group"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 text-xs font-black shadow">
+              <span
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 text-slate-950 text-xs font-black border border-amber-200/60 transition group-hover:scale-105"
+                style={{
+                  boxShadow:
+                    'inset 0 1px 0 rgba(255,255,255,0.65), 0 4px 12px rgba(245,158,11,0.38)',
+                }}
+              >
                 HA
               </span>
-              <span>
+              <span className="drop-shadow-sm">
                 HAX<span className="text-amber-400">ARENA</span>
               </span>
             </button>
@@ -411,7 +510,10 @@ export default function App() {
                       <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     )}
                     {active && (
-                      <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-amber-400" />
+                      <span
+                        className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-amber-400"
+                        style={{ boxShadow: '0 0 10px rgba(251, 191, 36, 0.85)' }}
+                      />
                     )}
                   </button>
                 );
@@ -420,6 +522,36 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setQuestsInitialTab('daily');
+                setQuestsOpen(true);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold tracking-wide transition ${
+                (progression?.claimableCount ?? 0) > 0
+                  ? 'border-amber-400/60 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25 shadow-sm shadow-amber-400/20'
+                  : 'border-white/10 bg-slate-900/90 text-slate-200 hover:border-amber-400/40 hover:text-amber-200'
+              }`}
+              title="Günlük Görevler, Başarımlar & Unvanlar"
+            >
+              <Award className="h-3.5 w-3.5 text-amber-400" />
+              <span className="hidden xl:inline">GÖREVLER</span>
+              {(progression?.claimableCount ?? 0) > 0 && (
+                <span className="rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-black text-slate-950 animate-pulse">
+                  {progression!.claimableCount}
+                </span>
+              )}
+            </button>
+
+            <span
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-mono font-bold text-emerald-300"
+              title="Çevrimiçi Oyuncular"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {onlineCount}
+            </span>
+
             <ChampionCupBadge streak={user.championStreak} />
 
             <div className="hidden md:block">
@@ -565,6 +697,11 @@ export default function App() {
               setActiveTab('profile');
             }}
             onRequireLogin={handleLogout}
+            progression={progression}
+            onOpenQuests={(tab = 'daily') => {
+              setQuestsInitialTab(tab);
+              setQuestsOpen(true);
+            }}
             whisperTargetRequest={whisperRequest}
           />
         </main>
@@ -740,7 +877,9 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
+          <AudioMixerControl placement="up" compact />
+
           <button
             type="button"
             onClick={() => setHowToPlayOpen(true)}
@@ -776,6 +915,21 @@ export default function App() {
           setActiveTab('home');
           setWhisperRequest({ username, nonce: Date.now() });
         }}
+      />
+
+      {progressionToastStack}
+
+      <QuestsModal
+        open={questsOpen}
+        initialTab={questsInitialTab}
+        user={user}
+        progression={progression}
+        onClose={() => setQuestsOpen(false)}
+        onProgressionUpdated={(nextProg, updatedProfile) => {
+          setProgression(nextProg);
+          if (updatedProfile) setUser(updatedProfile);
+        }}
+        onRequireLogin={handleLogout}
       />
 
       <HowToPlayModal open={howToPlayOpen} onClose={() => setHowToPlayOpen(false)} />

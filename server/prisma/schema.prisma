@@ -25,12 +25,19 @@ model User {
   trophies         Int       @default(0)
   championUntil    DateTime?
   championStreak   Int       @default(0)
-  wins             Int       @default(0)
-  losses           Int      @default(0)
-  goals            Int      @default(0)
-  assists          Int      @default(0)
-  saves            Int      @default(0)
-  isAdmin          Boolean  @default(false)
+  wins              Int       @default(0)
+  losses            Int       @default(0)
+  goals             Int       @default(0)
+  assists           Int       @default(0)
+  saves             Int       @default(0)
+  xp                Int       @default(0)
+  winStreak         Int       @default(0)
+  bestWinStreak     Int       @default(0)
+  hatTricks         Int       @default(0)
+  goldenGoals       Int       @default(0)
+  cleanSheets       Int       @default(0)
+  tournamentMatches Int       @default(0)
+  isAdmin           Boolean   @default(false)
   isBanned         Boolean  @default(false)
   banReason        String?
   mutedUntil       DateTime?
@@ -50,6 +57,7 @@ model User {
   modeRatings        PlayerModeRating[]
   seasonHistory      SeasonHistory[]
   rewards            PlayerReward[]
+  dailyQuests        DailyQuestProgress[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -292,4 +300,22 @@ model Friendship {
   @@unique([requesterId, addresseeId])
   @@index([requesterId, status])
   @@index([addresseeId, status])
+}
+
+model DailyQuestProgress {
+  id        String    @id @default(cuid())
+  userId    String
+  dateKey   String
+  questKey  String
+  progress  Int       @default(0)
+  target    Int
+  claimed   Boolean   @default(false)
+  claimedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dateKey, questKey])
+  @@index([userId, dateKey])
 }

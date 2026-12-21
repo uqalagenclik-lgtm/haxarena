@@ -61,11 +61,13 @@ export function RankBadge({
 
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border border-white/15 bg-gradient-to-r ${step.league.bgClass} text-white shadow-sm whitespace-nowrap ${sizeClass}`}
-        style={{ boxShadow: `0 0 12px ${step.league.color}28` }}
+        className={`inline-flex items-center rounded-full font-bold border border-white/25 bg-gradient-to-b ${step.league.bgClass} text-white whitespace-nowrap ${sizeClass}`}
+        style={{
+          boxShadow: `inset 0 1px 0 rgba(255,255,255,0.32), inset 0 -2px 4px rgba(0,0,0,0.3), 0 3px 10px rgba(0,0,0,0.38), 0 0 14px ${step.league.color}38`,
+        }}
       >
         <LeagueCrest leagueId={step.league.id} size={crestSize} />
-        <span>{step.label}</span>
+        <span className="drop-shadow-sm">{step.label}</span>
         {detailText && <span className="opacity-90 font-mono text-[11px]">• {detailText}</span>}
       </span>
     );
@@ -75,11 +77,13 @@ export function RankBadge({
   const tier = getRankTier(mmr);
   return (
     <span
-      className={`inline-flex items-center rounded-full font-semibold border border-white/10 bg-gradient-to-r ${tier.bgClass} text-white shadow-sm whitespace-nowrap ${sizeClass}`}
-      style={{ boxShadow: `0 0 12px ${tier.color}28` }}
+      className={`inline-flex items-center rounded-full font-bold border border-white/20 bg-gradient-to-b ${tier.bgClass} text-white whitespace-nowrap ${sizeClass}`}
+      style={{
+        boxShadow: `inset 0 1px 0 rgba(255,255,255,0.28), inset 0 -2px 4px rgba(0,0,0,0.3), 0 3px 10px rgba(0,0,0,0.35), 0 0 12px ${tier.color}32`,
+      }}
     >
       <LeagueCrest leagueId={tier.id} size={crestSize} />
-      <span>{tier.name}</span>
+      <span className="drop-shadow-sm">{tier.name}</span>
       {showMmr && showDetail && <span className="opacity-85 font-mono text-[11px]">• {mmr}</span>}
     </span>
   );

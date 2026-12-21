@@ -8,6 +8,8 @@ import {
   Users,
   DoorOpen,
   Shield,
+  Award,
+  Gift,
 } from 'lucide-react';
 import {
   PHYSICS,
@@ -16,6 +18,7 @@ import {
   type GlobalChatMessage,
   type KickEffectId,
   type PartyState,
+  type ProgressionOverviewDTO,
   type QueueStatus,
   type RankedMode,
   type RoomState,
@@ -26,13 +29,22 @@ import {
 } from '@haxarena/shared';
 import type { TypedSocket } from '../services/socket';
 import { api } from '../services/api';
-import { drawChampionDiscAura, drawInDiscChampionCup } from '../game/championCupCanvas';
+import {
+  PrismaticBallFlameTrail,
+  StadiumBackdropCache,
+  draw3DGoalPosts,
+  draw3DRollingBall,
+  drawArtworkGoalFlash,
+  drawStadiumAtmosphereOverlay,
+} from '../game/stadiumVisuals';
+import { FootballerAnimTracker, draw25DFootballer } from '../game/footballerRenderer';
 import { soundEngine } from '../audio/SoundEngine';
 import {
   getBannerBorderColor,
   ProfileAvatarFrame,
   ProfileBannerBackdrop,
   StyledPlayerName,
+  StyledTitlePlate,
 } from '../components/ProfileCosmetics';
 import { ChampionCupBadge } from '../components/ChampionCupBadge';
 import { RankBadge } from '../components/RankBadge';
@@ -137,6 +149,8 @@ interface HomeViewProps {
   onEnteredRoom: (room: RoomState) => void;
   onInspectPlayer: (username: string) => void;
   onRequireLogin: () => void;
+  progression?: ProgressionOverviewDTO | null;
+  onOpenQuests?: (tab?: 'daily' | 'achievements' | 'titles') => void;
   whisperTargetRequest?: { username: string; nonce: number } | null;
 }
 
@@ -156,6 +170,8 @@ export function HomeView({
   onEnteredRoom: _onEnteredRoom,
   onInspectPlayer,
   onRequireLogin,
+  progression,
+  onOpenQuests,
   whisperTargetRequest,
 }: HomeViewProps) {
   const [selectedMode, setSelectedMode] = useState<PlayModeId>(
@@ -252,10 +268,16 @@ export function HomeView({
       outerHalfHeight: oh,
       goalHalfHeight: gh,
       goalDepth: gd,
-      centerCircleRadius: ccr,
-      penaltyWidth: penW,
-      penaltyHalfHeight: penH,
     } = stadium;
+
+    const stadiumCache = new StadiumBackdropCache();
+    let ballRollX = 0;
+    let ballRollY = 0;
+    let ballAlt = 0;
+    let ballAltVel = 0;
+    let menuShake = 0;
+    let goalZoomMult = 1.0;
+    let goalSide: 'LEFT' | 'RIGHT' | null = null;
 
     const pR = PHYSICS.PLAYER_RADIUS;
     const bR = PHYSICS.BALL_RADIUS;
@@ -270,6 +292,8 @@ export function HomeView({
 
     const player = { x: -105, y: 0, vx: 0, vy: 0, kickArmed: false, prevKick: false, kickFlash: 0 };
     const ball = { x: 0, y: 0, vx: 0, vy: 0 };
+    const ballFlameTrail = new PrismaticBallFlameTrail();
+    const footballerAnim = new FootballerAnimTracker();
     const keys = new Set<string>();
     let goalFlash = 0;
     let goalResetTicks = 0;
@@ -423,6 +447,8 @@ export function HomeView({
       }
       ball.x += ball.vx;
       ball.y += ball.vy;
+      ballRollX += ball.vx / bR;
+      ballRollY -= ball.vy / bR;
 
       // Kick check
       if (player.kickArmed) {
@@ -441,6 +467,9 @@ export function HomeView({
           }
           player.kickArmed = false;
           player.kickFlash = PHYSICS.KICK_FLASH_TICKS;
+          ballFlameTrail.triggerKick();
+          ballAltVel = 1.85;
+          menuShake = Math.max(menuShake, 2.2);
           soundEngine.play('kick');
         }
       }
@@ -555,7 +584,9 @@ export function HomeView({
         // Goal scored!
         if (goalResetTicks === 0 && Math.abs(ball.x) > pw + bR * 0.85) {
           goalFlash = 0.85;
-          goalResetTicks = 135; // ~1.1s then center reset
+          goalSide = ball.x > 0 ? 'RIGHT' : 'LEFT';
+          goalResetTicks = 175; // ~1.45s dramatic celebration + smooth zoom-out
+          menuShake = 14.0;
           soundEngine.play('goal');
         }
       }
@@ -597,112 +628,49 @@ export function HomeView({
         acc -= PHYSICS.TICK_MS;
       }
 
-      // 1. Calm Eye-Friendly Dark Night Arena Background (constant full-stadium framing — matches real games!)
-      ctx.fillStyle = '#091512';
+      // 1. Deep 2.5D Stadium Bowl Background + Smooth Dramatic Goal Zoom-Out (refresh-rate independent!)
+      const dtScale = dt / 16.67;
+      const isGoalActive = goalResetTicks > 0 || goalFlash > 0.1;
+      const targetGZ = isGoalActive ? 0.84 : 1.0;
+      const gzEase = 1 - Math.pow(isGoalActive ? 0.92 : 0.90, dtScale);
+      goalZoomMult += (targetGZ - goalZoomMult) * gzEase;
+
+      ctx.fillStyle = '#060c12';
       ctx.fillRect(0, 0, w, h);
 
-      const baseWorldW = (ow + 24) * 2;
-      const baseWorldH = (oh + 24) * 2;
-      const scale = Math.min(w / baseWorldW, h / baseWorldH);
+      const baseWorldW = (ow + 108) * 2;
+      const baseWorldH = (oh + 96) * 2;
+      const scale = Math.min(w / baseWorldW, h / baseWorldH) * goalZoomMult;
+
+      // Smooth 3D ball lift gravity & subtle bounce on the Main Menu pitch (refresh-rate independent!)
+      if (ballAlt > 0 || ballAltVel > 0) {
+        ballAlt += ballAltVel * dtScale;
+        ballAltVel -= 0.17 * dtScale;
+        if (ballAlt <= 0) {
+          ballAlt = 0;
+          ballAltVel = Math.abs(ballAltVel) > 0.65 ? -ballAltVel * 0.38 : 0;
+        }
+      }
+      menuShake *= Math.pow(0.90, dtScale);
+      if (menuShake < 0.15) menuShake = 0;
+      const msx = menuShake > 0 ? (Math.random() - 0.5) * menuShake * 1.65 : 0;
+      const msy = menuShake > 0 ? (Math.random() - 0.5) * menuShake * 1.65 : 0;
 
       ctx.save();
-      ctx.translate(w / 2, h / 2);
+      ctx.translate(w / 2 + msx, h / 2 + msy);
       ctx.scale(scale, scale);
 
-      // 2. Night Pitch Turf (subtle calm dark emerald stripes)
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(-pw, -ph, pw * 2, ph * 2);
-      ctx.clip();
+      // 2. Cached High-Res Artwork Stadium (Mahalle Halı Saha default) + Live Floodlights
+      stadiumCache.draw(ctx, stadium, 'street_cage', user.club ?? null, null);
+      drawStadiumAtmosphereOverlay(ctx, stadium, 'street_cage', now);
 
-      const stripeCount = 12;
-      const stripeW = (pw * 2) / stripeCount;
-      for (let i = 0; i < stripeCount; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#103123' : '#0d291d';
-        ctx.fillRect(-pw + i * stripeW, -ph, stripeW + 0.5, ph * 2);
+      // 3. Artwork Goal Flash & Metallic Goal Posts
+      if (goalSide === 'LEFT' && goalFlash > 0) {
+        drawArtworkGoalFlash(ctx, -pw, gh, gd, 'LEFT', goalFlash, 'street_cage');
+      } else if (goalSide === 'RIGHT' && goalFlash > 0) {
+        drawArtworkGoalFlash(ctx, pw, gh, gd, 'RIGHT', goalFlash, 'street_cage');
       }
-
-      // Soft ambient corner floodlights
-      for (const [cx, cy] of [
-        [-pw, -ph],
-        [pw, -ph],
-        [-pw, ph],
-        [pw, ph],
-      ]) {
-        const light = ctx.createRadialGradient(cx, cy, 10, cx, cy, pw * 0.72);
-        light.addColorStop(0, 'rgba(186, 230, 253, 0.065)');
-        light.addColorStop(1, 'rgba(186, 230, 253, 0)');
-        ctx.fillStyle = light;
-        ctx.fillRect(-pw, -ph, pw * 2, ph * 2);
-      }
-      ctx.restore();
-
-      // 3. Soft Off-White Pitch Lines
-      ctx.strokeStyle = 'rgba(220, 238, 229, 0.7)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-pw, -ph);
-      ctx.lineTo(pw, -ph);
-      ctx.moveTo(-pw, ph);
-      ctx.lineTo(pw, ph);
-      ctx.moveTo(-pw, -ph);
-      ctx.lineTo(-pw, -gh);
-      ctx.moveTo(-pw, gh);
-      ctx.lineTo(-pw, ph);
-      ctx.moveTo(pw, -ph);
-      ctx.lineTo(pw, -gh);
-      ctx.moveTo(pw, gh);
-      ctx.lineTo(pw, ph);
-      ctx.moveTo(0, -ph);
-      ctx.lineTo(0, ph);
-      ctx.stroke();
-
-      // Center circle & penalty boxes
-      ctx.beginPath();
-      ctx.arc(0, 0, ccr, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeRect(-pw, -penH, penW, penH * 2);
-      ctx.strokeRect(pw - penW, -penH, penW, penH * 2);
-
-      // Goals (Left & Right)
-      const drawGoal = (side: -1 | 1) => {
-        const gx = side * pw;
-        const backX = side * (pw + gd);
-        const cornerR = 12;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(gx, -gh);
-        ctx.lineTo(backX - side * cornerR, -gh);
-        ctx.quadraticCurveTo(backX, -gh, backX, -gh + cornerR);
-        ctx.lineTo(backX, gh - cornerR);
-        ctx.quadraticCurveTo(backX, gh, backX - side * cornerR, gh);
-        ctx.lineTo(gx, gh);
-        ctx.fillStyle =
-          side === -1 ? 'rgba(239, 68, 68, 0.08)' : 'rgba(59, 130, 246, 0.08)';
-        ctx.fill();
-        if (goalFlash > 0) {
-          ctx.fillStyle = `rgba(255, 255, 255, ${goalFlash * 0.35})`;
-          ctx.fill();
-        }
-        ctx.strokeStyle = '#070b12';
-        ctx.lineWidth = 3.2;
-        ctx.stroke();
-        ctx.restore();
-      };
-      drawGoal(-1);
-      drawGoal(1);
-
-      // Goal posts
-      for (const post of posts) {
-        ctx.fillStyle = post.x < 0 ? '#f4c7c3' : '#c7d2fe';
-        ctx.strokeStyle = '#070b12';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(post.x, post.y, postR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
+      draw3DGoalPosts(ctx, pw, gh, '#fecaca', '#bfdbfe');
 
       // Champion flame sparks if user has 5+ streak
       if (streak >= 5 && Math.random() < (streak >= 50 ? 0.85 : streak >= 25 ? 0.5 : 0.2)) {
@@ -744,83 +712,44 @@ export function HomeView({
         if (sp.life >= sp.maxLife) sparks.splice(i, 1);
       }
 
-      // Draw YOUR Player Disc (ONLY YOU AND THE BALL!)
-      ctx.save();
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
-      ctx.beginPath();
-      ctx.arc(player.x + 1.4, player.y + 2.4, pR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Local ring
-      ctx.strokeStyle = 'rgba(255,255,255,0.38)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, pR + 7.5, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (streak >= 2) {
-        drawChampionDiscAura(ctx, player.x, player.y, pR, streak, now);
-      }
-
-      ctx.fillStyle = jerseyColor;
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, pR, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.beginPath();
-      ctx.arc(player.x - pR * 0.2, player.y - pR * 0.22, pR * 0.55, 0, Math.PI * 2);
-      ctx.fill();
-
-      const borderW = player.kickArmed || player.kickFlash > 0 ? 3.2 : 2.6;
-      ctx.strokeStyle =
-        player.kickFlash > 0 || player.kickArmed ? '#ffffff' : '#0f172a';
-      ctx.lineWidth = borderW;
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, pR - borderW * 0.5, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (streak > 0) {
-        drawInDiscChampionCup(ctx, player.x, player.y, pR, streak, now);
-      } else {
-        ctx.font = '800 13.5px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillText(String(user.jerseyNumber), player.x + 0.7, player.y + 1.1);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(String(user.jerseyNumber), player.x, player.y + 0.5);
-      }
-
+      // 4 & 5. Y-Sorted 2.5D Animated Footballer + Prismatic Ball Shot Trail + 3D Rolling Ball
       const nameLabel = user.club ? `[${user.club.tag}] ${user.username}` : user.username;
-      ctx.font = '700 11px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = 'rgba(0,0,0,0.7)';
-      ctx.fillText(nameLabel, player.x + 0.9, player.y + pR + 8.5);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(nameLabel, player.x, player.y + pR + 7.5);
-      ctx.restore();
+      ballFlameTrail.step(ball.x, ball.y, now);
+      ballFlameTrail.draw(ctx, ball.x, ball.y, now);
 
-      // Draw Smaller Crisp Football
-      ctx.save();
-      ctx.fillStyle = 'rgba(0,0,0,0.26)';
-      ctx.beginPath();
-      ctx.arc(ball.x + 1.2, ball.y + 2, bR, 0, Math.PI * 2);
-      ctx.fill();
+      const drawLocalFootballer = () => {
+        draw25DFootballer(
+          ctx,
+          {
+            id: user.id || 'home_local',
+            x: player.x,
+            y: player.y,
+            vx: player.vx,
+            vy: player.vy,
+            ballX: ball.x,
+            ballY: ball.y,
+            primaryColor: jerseyColor,
+            secondaryColor: user.club?.secondaryColor ?? null,
+            isClubJersey: Boolean(user.club),
+            jerseyNumber: user.jerseyNumber,
+            label: nameLabel,
+            isLocal: true,
+            kickActive: player.kickArmed,
+            kickFlash: player.kickFlash > 0,
+            championStreak: streak,
+            now,
+          },
+          footballerAnim
+        );
+      };
 
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y, bR, 0, Math.PI * 2);
-      ctx.fill();
-
-      const ballBorderW = 2.2;
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = ballBorderW;
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y, bR - ballBorderW * 0.5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      if (player.y <= ball.y) {
+        drawLocalFootballer();
+        draw3DRollingBall(ctx, ball.x, ball.y, ballRollX, ballRollY, 'street_cage', ballAlt);
+      } else {
+        draw3DRollingBall(ctx, ball.x, ball.y, ballRollX, ballRollY, 'street_cage', ballAlt);
+        drawLocalFootballer();
+      }
 
       ctx.restore();
 
@@ -866,12 +795,13 @@ export function HomeView({
       {/* MAIN MENU OVERLAY (100% hidden when ESC is pressed — zero UI clutter!) */}
       {!menuHidden && (
         <div className="relative z-10 flex justify-between gap-4 h-full p-5 sm:p-7 pointer-events-none">
-          {/* LEFT COLUMN: PLAYER CARD (TOP) + PLAY STACK (BOTTOM) */}
+          {/* LEFT COLUMN: PLAYER CARD + COMPACT QUESTS PILL (TOP) + PLAY STACK (BOTTOM) */}
           <div className="flex flex-col justify-between h-full min-w-0">
-            {/* Top-Left: Clean Player Card (ONLY Avatar, Nick & Rank!) */}
+            <div className="space-y-2.5">
+            {/* Top-Left: Clean Player Card (Avatar, Nick, Title, Level & Rank) */}
             <div
               onClick={() => onNavigate('profile')}
-              className="pointer-events-auto cursor-pointer relative overflow-hidden flex items-center gap-3.5 rounded-2xl border px-4 py-3 backdrop-blur-md shadow-2xl w-fit max-w-[300px] hover:brightness-110 transition"
+              className="pointer-events-auto cursor-pointer relative overflow-hidden flex items-center gap-3.5 rounded-2xl border px-4 py-3 backdrop-blur-md shadow-2xl w-fit max-w-[320px] hover:brightness-110 transition"
               style={{ borderColor: getBannerBorderColor(user.profileBanner) }}
             >
               <ProfileBannerBackdrop bannerId={user.profileBanner} compact />
@@ -898,21 +828,77 @@ export function HomeView({
                       championUntil={user.championUntil}
                     />
                   </div>
-                  <div className="mt-1.5 flex items-center text-[11px] text-slate-300 font-mono">
+                  {user.equippedTitle && (
+                    <div className="mt-1">
+                      <StyledTitlePlate title={user.equippedTitle} accentColor="#facc15" />
+                    </div>
+                  )}
+                  <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-300 font-mono">
                     {user.isGuest ? (
                       <span>Misafir</span>
                     ) : (
-                      <RankBadge
-                        rankIndex={activeModeRating?.rankIndex}
-                        rp={activeModeRating?.rp}
-                        championMmr={activeModeRating?.championMmr}
-                        mmr={user.mmr}
-                        size="sm"
-                      />
+                      <>
+                        <RankBadge
+                          rankIndex={activeModeRating?.rankIndex}
+                          rp={activeModeRating?.rp}
+                          championMmr={activeModeRating?.championMmr}
+                          mmr={user.mmr}
+                          size="sm"
+                        />
+                        <span
+                          className="rounded-md border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-black text-amber-300"
+                          title="Arena Seviyesi"
+                        >
+                          Sv.{progression?.level ?? user.level ?? 1}
+                        </span>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Compact Daily Quests & Achievements Quick Trigger */}
+            {onOpenQuests && (
+              <button
+                type="button"
+                onClick={() => onOpenQuests('daily')}
+                className={`pointer-events-auto flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs backdrop-blur-md shadow-xl transition w-fit min-w-[232px] ${
+                  (progression?.claimableCount ?? 0) > 0
+                    ? 'border-amber-400/65 bg-gradient-to-r from-amber-500/20 via-[#121a2d]/95 to-[#0d1424]/95 text-amber-200 hover:brightness-110'
+                    : 'border-white/12 bg-[#0c1322]/88 text-slate-200 hover:border-amber-400/40 hover:bg-[#111a2e]/95'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 font-extrabold tracking-wide">
+                  {(progression?.claimableCount ?? 0) > 0 ? (
+                    <Gift className="h-4 w-4 text-amber-300 animate-bounce" />
+                  ) : (
+                    <Award className="h-4 w-4 text-amber-400" />
+                  )}
+                  <span>
+                    {(progression?.claimableCount ?? 0) > 0
+                      ? 'GÖREV ÖDÜLÜ HAZIR!'
+                      : 'GÜNLÜK GÖREVLER'}
+                  </span>
+                </span>
+                <span className="font-mono text-[11px] font-black">
+                  {user.isGuest ? (
+                    <span className="text-slate-400">Giriş</span>
+                  ) : (progression?.claimableCount ?? 0) > 0 ? (
+                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] text-slate-950">
+                      +{progression!.claimableCount}
+                    </span>
+                  ) : progression ? (
+                    <span className="text-emerald-300">
+                      {progression.dailyQuests.filter((q) => q.completed).length}/
+                      {progression.dailyQuests.length}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">0/4</span>
+                  )}
+                </span>
+              </button>
+            )}
             </div>
 
             {/* Bottom-Left: Play Stack (Clean — SERBEST SAHA removed, ESC enters freeplay!) */}

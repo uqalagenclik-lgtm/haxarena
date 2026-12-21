@@ -1,6 +1,7 @@
 import type { Club, User } from '@prisma/client';
 import {
   getActiveChampionStreak,
+  getArenaLevelInfo,
   getRankTier,
   type AvatarEmblemId,
   type ClubRole,
@@ -48,6 +49,8 @@ export function serializeUserProfile(user: UserWithClub, extras?: ProfileExtras)
     equippedNameColor: extras?.equippedNameColor ?? null,
     equippedNameKey: extras?.equippedNameKey ?? null,
     equippedTitle: extras?.equippedTitle ?? null,
+    xp: user.xp ?? 0,
+    level: getArenaLevelInfo(user.xp ?? 0).level,
     modeRatings: extras?.modeRatings,
     wins: user.wins,
     losses: user.losses,

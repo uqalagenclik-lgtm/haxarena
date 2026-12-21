@@ -121,6 +121,8 @@ export interface UserProfile {
   equippedNameColor: string | null;
   equippedNameKey?: string | null;
   equippedTitle: string | null;
+  xp?: number;
+  level?: number;
   modeRatings?: ModeRatingDTO[];
   wins: number;
   losses: number;
@@ -228,6 +230,60 @@ export interface ProfileDetailResponse {
   seasonHistory: SeasonHistoryDTO[];
   rewards: PlayerRewardDTO[];
   recentMatches: MatchHistoryItem[];
+  progression?: ProgressionOverviewDTO;
+}
+
+export interface DailyQuestItemDTO {
+  key: string;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  completed: boolean;
+  claimed: boolean;
+  xpReward: number;
+  accentColor: string;
+}
+
+export interface AchievementItemDTO {
+  key: string;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  unlocked: boolean;
+  xpReward: number;
+  rewardTitle: string;
+  accentColor: string;
+  icon: 'trophy' | 'flame' | 'target' | 'shield' | 'zap' | 'crown' | 'swords' | 'sparkles';
+}
+
+export interface ProgressionOverviewDTO {
+  dateKey: string;
+  msUntilReset: number;
+  xp: number;
+  level: number;
+  currentXpInLevel: number;
+  xpForNextLevel: number;
+  progressPct: number;
+  dailyQuests: DailyQuestItemDTO[];
+  dailyAllClaimed: boolean;
+  dailyBonusXp: number;
+  claimableCount: number;
+  achievements: AchievementItemDTO[];
+  unlockedAchievementsCount: number;
+  titles: PlayerRewardDTO[];
+  equippedTitleId: string | null;
+}
+
+export interface ProgressionUnlockNotice {
+  id: string;
+  kind: 'DAILY_QUEST' | 'ACHIEVEMENT';
+  title: string;
+  subtitle: string;
+  rewardTitle?: string;
+  xpReward?: number;
+  accentColor: string;
 }
 
 export interface LeaderboardEntry {
@@ -479,6 +535,7 @@ export interface RoomState {
   players: RoomPlayerSlot[];
   hostId: string | null;
   spectatorCount: number;
+  teamLocked?: boolean;
   winStreak?: number;
   winStreakTeam?: Team | null;
   pickPhase?: PickPhaseState | null;
@@ -622,7 +679,19 @@ export interface GameSnapshot {
   impacts?: VisualImpactEvent[];
 }
 
-export type SoundEffectType = 'kick' | 'post' | 'goal' | 'whistle' | 'fulltime';
+export type SoundEffectType =
+  | 'kick'
+  | 'post'
+  | 'goal'
+  | 'golden_goal'
+  | 'hat_trick'
+  | 'save'
+  | 'countdown'
+  | 'countdown_final'
+  | 'overtime'
+  | 'whistle'
+  | 'fulltime'
+  | 'quest_complete';
 
 export interface RoomChatMessage {
   id: string;
@@ -778,6 +847,7 @@ export interface TournamentMatchSlot {
 export interface TournamentSummary {
   id: string;
   name: string;
+  hostUserId?: string;
   hostUsername: string;
   format: TournamentFormat;
   isOfficial: boolean;
@@ -835,6 +905,12 @@ export interface ClientToServerEvents {
   'room:startMatch': () => void;
   'room:stopMatch': () => void;
   'room:kickPlayer': (payload: { targetPlayerId: string }) => void;
+  'room:addBot': (payload?: { team?: SlotTeam }) => void;
+  'room:removeBot': (payload: { botId: string }) => void;
+  'room:autoAssign': () => void;
+  'room:shuffleTeams': () => void;
+  'room:resetTeams': () => void;
+  'room:toggleTeamLock': () => void;
   'room:updateConfig': (
     payload: Partial<
       Pick<RoomConfig, 'stadiumSize' | 'stadiumTheme' | 'scoreLimit' | 'timeLimitSec' | 'maxPlayersPerTeam'>
@@ -889,6 +965,14 @@ export interface ClientToServerEvents {
     payload: { tournamentId: string; matchId: string },
     cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void
   ) => void;
+  'tournament:startNow': (
+    tournamentId: string,
+    cb: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+  'tournament:rejoinMatch': (
+    payload: { tournamentId: string; matchId: string },
+    cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void
+  ) => void;
   'club:joinChannel': (clubId: string) => void;
   'club:leaveChannel': (clubId: string) => void;
   'club:sendMessage': (
@@ -932,4 +1016,5 @@ export interface ServerToClientEvents {
   'system:announcement': (announcement: SystemAnnouncementDTO) => void;
   'account:banned': (reason: string) => void;
   'profile:updated': (profile: UserProfile) => void;
+  'progression:notify': (notices: ProgressionUnlockNotice[]) => void;
 }

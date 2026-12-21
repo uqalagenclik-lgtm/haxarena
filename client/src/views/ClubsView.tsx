@@ -334,7 +334,7 @@ export function ClubsView({
         name: `[${myClub.tag}] 5v5 Kulüp Maçı`,
         maxPlayersPerTeam: 5,
         stadiumSize: 'stadium',
-        stadiumTheme: 'night_arena',
+        stadiumTheme: 'street_cage',
         scoreLimit: 5,
         timeLimitSec: 240,
         mode: 'CVC',

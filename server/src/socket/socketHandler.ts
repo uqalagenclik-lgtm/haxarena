@@ -354,6 +354,26 @@ export function setupSocketServer(
       if (typeof cb === 'function') cb(res);
     });
 
+    socket.on('tournament:startNow', async (tournamentId, cb) => {
+      const fresh = await refreshIdentity();
+      let isAdmin = false;
+      if (fresh.userId) {
+        const dbU = await prisma.user.findUnique({
+          where: { id: fresh.userId },
+          select: { isAdmin: true },
+        });
+        isAdmin = Boolean(dbU?.isAdmin);
+      }
+      const res = tournamentManager.startNow(fresh, tournamentId, isAdmin);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('tournament:rejoinMatch', async (payload, cb) => {
+      const fresh = await refreshIdentity();
+      const res = tournamentManager.rejoinMatch(fresh, payload.tournamentId, payload.matchId);
+      if (typeof cb === 'function') cb(res);
+    });
+
     socket.on('room:join', async (payload, cb) => {
       const fresh = await refreshIdentity();
       matchmaker.leaveAllQueues(socket.id);
@@ -384,6 +404,30 @@ export function setupSocketServer(
 
     socket.on('room:kickPlayer', (payload) => {
       roomManager.handleHostKickPlayer(socket.id, payload.targetPlayerId);
+    });
+
+    socket.on('room:addBot', (payload) => {
+      roomManager.handleHostAddBot(socket.id, payload?.team);
+    });
+
+    socket.on('room:removeBot', (payload) => {
+      roomManager.handleHostRemoveBot(socket.id, payload.botId);
+    });
+
+    socket.on('room:autoAssign', () => {
+      roomManager.handleHostAutoAssign(socket.id);
+    });
+
+    socket.on('room:shuffleTeams', () => {
+      roomManager.handleHostShuffleTeams(socket.id);
+    });
+
+    socket.on('room:resetTeams', () => {
+      roomManager.handleHostResetTeams(socket.id);
+    });
+
+    socket.on('room:toggleTeamLock', () => {
+      roomManager.handleHostToggleTeamLock(socket.id);
     });
 
     socket.on('room:updateConfig', (payload) => {

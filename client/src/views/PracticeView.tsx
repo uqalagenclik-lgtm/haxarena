@@ -8,6 +8,7 @@ import {
   type StadiumThemeId,
 } from '@haxarena/shared';
 import type { TypedSocket } from '../services/socket';
+import { getArtworkMapUrl } from '../game/stadiumVisuals';
 
 interface PracticeViewProps {
   socket: TypedSocket;
@@ -16,7 +17,7 @@ interface PracticeViewProps {
 
 export function PracticeView({ socket, onEnteredRoom }: PracticeViewProps) {
   const [stadiumSize, setStadiumSize] = useState<StadiumSize>('classic');
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('street_cage');
   const [starting, setStarting] = useState<string | null>(null);
 
   const launch = (practiceType: 'FREE' | 'BOT_1V1' | 'BOT_2V2' | 'BOT_3V3' | 'BOT_5V5') => {
@@ -59,24 +60,29 @@ export function PracticeView({ socket, onEnteredRoom }: PracticeViewProps) {
         <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
           Stadyum Teması Seç
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {(Object.keys(STADIUM_THEMES) as StadiumThemeId[]).map((tid) => {
             const theme = STADIUM_THEMES[tid];
+            const thumbUrl = getArtworkMapUrl(tid);
             const selected = stadiumTheme === tid;
             return (
               <button
                 key={tid}
                 type="button"
                 onClick={() => setStadiumTheme(tid)}
-                className={`rounded-xl border p-3 text-left transition ${
+                className={`rounded-xl border p-2.5 text-left transition ${
                   selected
                     ? 'border-emerald-400 ring-2 ring-emerald-500/25 bg-slate-900'
                     : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
                 }`}
               >
                 <div
-                  className="h-10 w-full rounded-lg mb-2 border border-white/10"
-                  style={{ background: theme.previewBg }}
+                  className="h-16 w-full rounded-lg mb-2 border border-white/10 bg-cover bg-center overflow-hidden"
+                  style={
+                    thumbUrl
+                      ? { backgroundImage: `url(${thumbUrl})` }
+                      : { background: theme.previewBg }
+                  }
                 />
                 <div className="text-xs font-bold text-white">{theme.name}</div>
                 <div className="text-[11px] text-slate-400 truncate">{theme.subtitle}</div>

@@ -309,7 +309,7 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
   const [password, setPassword] = useState('');
   const [maxPlayersPerTeam, setMaxPlayersPerTeam] = useState<1 | 2 | 3 | 5>(3);
   const [stadiumSize, setStadiumSize] = useState<StadiumSize>('big');
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('street_cage');
   const [scoreLimit, setScoreLimit] = useState(3);
   const [timeLimitSec, setTimeLimitSec] = useState(180);
   const [mode, setMode] = useState<'CUSTOM' | 'CVC'>('CUSTOM');
@@ -499,7 +499,7 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
       </div>
 
       {/* Compact Search + Code + Filter Bar */}
-      <div className="rounded-2xl border border-slate-800/90 bg-[#0d1424]/90 p-3.5 space-y-3">
+      <div className="hax-card-3d rounded-2xl border border-white/10 bg-gradient-to-b from-[#10182b]/95 to-[#0b1120]/95 p-3.5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
           <div className="md:col-span-2 relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />

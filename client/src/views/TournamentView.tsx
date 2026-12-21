@@ -3,9 +3,11 @@ import {
   Clock,
   Crown,
   Eye,
+  Play,
   Plus,
   RefreshCw,
   Shield,
+  Sparkles,
   Swords,
   Trophy,
   UserMinus,
@@ -98,9 +100,9 @@ export function TournamentView({
   // Create custom tournament modal
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState(`${user.username} Kupası`);
-  const [format, setFormat] = useState<'1V1' | '3V3'>('1V1');
+  const [format, setFormat] = useState<TournamentFormat>('1V1');
   const [maxPlayers, setMaxPlayers] = useState<4 | 8>(8);
-  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('night_arena');
+  const [stadiumTheme, setStadiumTheme] = useState<StadiumThemeId>('street_cage');
   const [scoreLimit, setScoreLimit] = useState(3);
   const [timeLimitSec, setTimeLimitSec] = useState(150);
 
@@ -210,6 +212,21 @@ export function TournamentView({
     });
   };
 
+  const handleRejoinMatch = (tournamentId: string, matchId: string) => {
+    setError(null);
+    socket.emit('tournament:rejoinMatch', { tournamentId, matchId }, (res) => {
+      if (res.ok && res.room) onEnteredRoom(res.room);
+      else setError(res.error || 'Maça bağlanılamadı.');
+    });
+  };
+
+  const handleStartNow = (tournamentId: string) => {
+    setError(null);
+    socket.emit('tournament:startNow', tournamentId, (res) => {
+      if (!res.ok) setError(res.error || 'Turnuva başlatılamadı.');
+    });
+  };
+
   const officialTournaments = tournaments.filter((t) => t.isOfficial);
   const customTournaments = tournaments.filter((t) => !t.isOfficial);
   const visibleList = listTab === 'official' ? officialTournaments : customTournaments;
@@ -217,6 +234,22 @@ export function TournamentView({
   const isInSelected = Boolean(detail?.participants.some((p) => p.userId === user.id));
   const myClubRegisteredInSelected = Boolean(
     detail && user.club && detail.entries.some((e) => e.clubId === user.club!.id)
+  );
+  const myLiveMatch =
+    detail?.matches.find(
+      (m) =>
+        m.status === 'LIVE' &&
+        Boolean(m.roomId) &&
+        (m.entryA?.members.some((mem) => mem.userId === user.id) ||
+          m.entryB?.members.some((mem) => mem.userId === user.id))
+    ) ?? null;
+
+  const canStartSelectedNow = Boolean(
+    detail &&
+      detail.status === 'REGISTERING' &&
+      ((detail.isOfficial && user.isAdmin) ||
+        (!detail.isOfficial && (detail.hostUserId === user.id || user.isAdmin))) &&
+      (detail.format === 'CLUB_5V5' ? detail.entries.length >= 2 : detail.participants.length >= 2)
   );
 
   const groupedRounds = detail
@@ -445,7 +478,16 @@ export function TournamentView({
                 </div>
 
                 {detail.status === 'REGISTERING' && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canStartSelectedNow && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartNow(detail.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400 transition shadow-lg shadow-emerald-500/20"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" /> Şimdi Başlat
+                      </button>
+                    )}
                     {isInSelected ? (
                       <button
                         type="button"
@@ -469,6 +511,48 @@ export function TournamentView({
                       </button>
                     )}
                   </div>
+                )}
+              </div>
+
+              {/* ACTIVE MATCH QUICK-JOIN BANNER (Never miss your bracket game!) */}
+              {myLiveMatch && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/60 bg-gradient-to-r from-emerald-500/20 via-cyan-500/15 to-emerald-500/10 px-4 py-3 shadow-lg shadow-emerald-500/10">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 animate-pulse">
+                      <Swords className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                        {myLiveMatch.roundLabel} • CANLI MAÇIN HAZIR
+                      </div>
+                      <div className="text-sm font-black text-white">
+                        {myLiveMatch.entryA?.name} vs {myLiveMatch.entryB?.name}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRejoinMatch(detail.id, myLiveMatch.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-300 transition shadow-lg shadow-emerald-400/25"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" /> Maça Gir
+                  </button>
+                </div>
+              )}
+
+              {/* CLEAN RULES & REWARD STRIP */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-slate-950/60 px-3.5 py-2 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-slate-300">Tek Eleme • Altın Gol</span>
+                  <span>•</span>
+                  <span>Min. 2 {detail.format === 'CLUB_5V5' ? 'Kulüp' : 'Oyuncu'} ile başlar</span>
+                  <span>•</span>
+                  <span>Eksik slotlar otomatik BAY</span>
+                </div>
+                {detail.isOfficial && (
+                  <span className="inline-flex items-center gap-1 font-bold text-amber-300">
+                    <Sparkles className="h-3 w-3" /> Şampiyona 24 Saat Alevli Kupa
+                  </span>
                 )}
               </div>
 
@@ -554,11 +638,28 @@ export function TournamentView({
                           Katılımcılar ({detail.participants.length}/
                           {detail.format === '3V3' ? detail.maxEntries * 3 : detail.maxEntries})
                         </span>
-                        {detail.isOfficial && (
-                          <span className="font-mono text-[11px] text-slate-500">
-                            Min. 4 oyuncu
-                          </span>
-                        )}
+                        <span className="font-mono text-[11px] text-slate-500">
+                          Min. 2 oyuncu
+                        </span>
+                      </div>
+
+                      {/* Capacity Progress Bar */}
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900 border border-white/5">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-500"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (detail.participants.length /
+                                  (detail.format === '3V3'
+                                    ? detail.maxEntries * 3
+                                    : detail.maxEntries)) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
                       </div>
 
                       {detail.participants.length === 0 ? (
@@ -594,16 +695,19 @@ export function TournamentView({
                 </div>
               )}
 
-              {/* LIVE CONNECTED BRACKET TREE */}
+              {/* LIVE CONNECTED BRACKET TREE WITH VISUAL CONNECTORS */}
               {groupedRounds.length > 0 && (
                 <div className="overflow-x-auto pb-2">
-                  <div className="flex items-stretch gap-5 min-w-max">
-                    {groupedRounds.map((round) => (
-                      <div key={round.roundIndex} className="w-60 flex flex-col justify-around gap-3.5">
-                        <div className="text-[11px] font-black uppercase tracking-widest text-amber-300 text-center pb-1 border-b border-slate-800">
+                  <div className="flex items-stretch gap-7 min-w-max">
+                    {groupedRounds.map((round, rColIdx) => (
+                      <div
+                        key={round.roundIndex}
+                        className="w-64 flex flex-col justify-around gap-4 relative"
+                      >
+                        <div className="text-[11px] font-black uppercase tracking-widest text-amber-300 text-center pb-1.5 border-b border-white/10">
                           {round.label}
                         </div>
-                        <div className="flex-1 flex flex-col justify-around gap-3.5">
+                        <div className="flex-1 flex flex-col justify-around gap-4">
                           {round.matches.map((m) => {
                             const nameA = m.entryA?.name ?? m.playerA?.username ?? 'Bekleniyor';
                             const nameB = m.isBye
@@ -615,68 +719,100 @@ export function TournamentView({
                             const winB = Boolean(
                               m.winnerEntryId && m.entryB && m.winnerEntryId === m.entryB.id
                             );
+                            const isMyA = Boolean(
+                              m.entryA?.members.some((mem) => mem.userId === user.id)
+                            );
+                            const isMyB = Boolean(
+                              m.entryB?.members.some((mem) => mem.userId === user.id)
+                            );
+                            const isMyLive = m.status === 'LIVE' && (isMyA || isMyB);
 
                             return (
-                              <div
-                                key={m.id}
-                                className={`rounded-xl border p-2.5 space-y-1.5 text-xs ${
-                                  m.status === 'LIVE'
-                                    ? 'border-emerald-400/60 bg-emerald-500/[0.08]'
-                                    : 'border-slate-800 bg-slate-950/80'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between text-[10px]">
-                                  <span
-                                    className={
-                                      m.status === 'LIVE'
-                                        ? 'text-emerald-400 font-black animate-pulse'
-                                        : 'text-slate-500 font-semibold'
-                                    }
-                                  >
-                                    {m.status === 'LIVE'
-                                      ? '● CANLI'
-                                      : m.isBye
-                                        ? 'BAY'
-                                        : m.status === 'FINISHED'
-                                          ? 'BİTTİ'
-                                          : 'SIRADA'}
-                                  </span>
-                                  {m.status === 'LIVE' && m.roomId && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSpectate(detail.id, m.id)}
-                                      className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30"
+                              <div key={m.id} className="relative">
+                                <div
+                                  className={`hax-card-3d rounded-xl border p-2.5 space-y-1.5 text-xs transition ${
+                                    isMyLive
+                                      ? 'border-amber-400/80 bg-amber-500/[0.10] shadow-lg shadow-amber-400/10'
+                                      : m.status === 'LIVE'
+                                        ? 'border-emerald-400/60 bg-emerald-500/[0.08]'
+                                        : 'border-slate-800 bg-slate-950/85'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between text-[10px]">
+                                    <span
+                                      className={
+                                        m.status === 'LIVE'
+                                          ? 'text-emerald-400 font-black animate-pulse'
+                                          : 'text-slate-500 font-semibold'
+                                      }
                                     >
-                                      <Eye className="h-3 w-3" /> İzle
-                                    </button>
-                                  )}
+                                      {m.status === 'LIVE'
+                                        ? '● CANLI'
+                                        : m.isBye
+                                          ? 'BAY'
+                                          : m.status === 'FINISHED'
+                                            ? 'BİTTİ'
+                                            : 'SIRADA'}
+                                    </span>
+                                    {m.status === 'LIVE' && m.roomId && (
+                                      isMyLive ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRejoinMatch(detail.id, m.id)}
+                                          className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950 hover:bg-amber-300"
+                                        >
+                                          <Play className="h-2.5 w-2.5 fill-current" /> Maça Gir
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSpectate(detail.id, m.id)}
+                                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/30"
+                                        >
+                                          <Eye className="h-3 w-3" /> İzle
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+
+                                  <div
+                                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                                      winA
+                                        ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-400/30'
+                                        : isMyA
+                                          ? 'bg-amber-400/15 text-amber-200 font-bold border border-amber-400/30'
+                                          : 'bg-slate-900/90 text-slate-200'
+                                    }`}
+                                  >
+                                    <span className="truncate">{nameA}</span>
+                                    <span className="font-mono font-black ml-2">
+                                      {m.status === 'PENDING' || m.isBye ? '—' : m.scoreA}
+                                    </span>
+                                  </div>
+
+                                  <div
+                                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                                      winB
+                                        ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-400/30'
+                                        : isMyB
+                                          ? 'bg-amber-400/15 text-amber-200 font-bold border border-amber-400/30'
+                                          : 'bg-slate-900/90 text-slate-200'
+                                    }`}
+                                  >
+                                    <span className="truncate">{nameB}</span>
+                                    <span className="font-mono font-black ml-2">
+                                      {m.status === 'PENDING' || m.isBye ? '—' : m.scoreB}
+                                    </span>
+                                  </div>
                                 </div>
 
-                                <div
-                                  className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
-                                    winA
-                                      ? 'bg-emerald-500/15 text-emerald-300 font-bold'
-                                      : 'bg-slate-900/90 text-slate-200'
-                                  }`}
-                                >
-                                  <span className="truncate">{nameA}</span>
-                                  <span className="font-mono font-black ml-2">
-                                    {m.status === 'PENDING' || m.isBye ? '—' : m.scoreA}
-                                  </span>
-                                </div>
-
-                                <div
-                                  className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
-                                    winB
-                                      ? 'bg-emerald-500/15 text-emerald-300 font-bold'
-                                      : 'bg-slate-900/90 text-slate-200'
-                                  }`}
-                                >
-                                  <span className="truncate">{nameB}</span>
-                                  <span className="font-mono font-black ml-2">
-                                    {m.status === 'PENDING' || m.isBye ? '—' : m.scoreB}
-                                  </span>
-                                </div>
+                                {/* Horizontal bracket connector stem pointing to next round */}
+                                {rColIdx < groupedRounds.length - 1 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute top-1/2 -right-7 w-7 h-0.5 bg-gradient-to-r from-amber-400/45 to-slate-700/70"
+                                  />
+                                )}
                               </div>
                             );
                           })}
@@ -730,25 +866,36 @@ export function TournamentView({
                   <label className="block text-xs text-slate-400 mb-1">Format</label>
                   <select
                     value={format}
-                    onChange={(e) => setFormat(e.target.value as '1V1' | '3V3')}
+                    onChange={(e) => setFormat(e.target.value as TournamentFormat)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
                   >
                     <option value="1V1">1v1 Eleme</option>
                     <option value="3V3">3v3 Takım</option>
+                    {user.club && (user.clubRole === 'LEADER' || user.clubRole === 'CAPTAIN') && (
+                      <option value="CLUB_5V5">5v5 Kulüpler Kupası</option>
+                    )}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    {format === '3V3' ? 'Takım Sayısı' : 'Oyuncu Sayısı'}
+                    {format === 'CLUB_5V5'
+                      ? 'Kulüp Sayısı'
+                      : format === '3V3'
+                        ? 'Takım Sayısı'
+                        : 'Oyuncu Sayısı'}
                   </label>
                   <select
                     value={maxPlayers}
                     onChange={(e) => setMaxPlayers(Number(e.target.value) as 4 | 8)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
                   >
-                    <option value={8}>{format === '3V3' ? '8 Takım' : '8 Oyuncu'}</option>
-                    <option value={4}>{format === '3V3' ? '4 Takım' : '4 Oyuncu'}</option>
+                    <option value={8}>
+                      {format === 'CLUB_5V5' ? '8 Kulüp' : format === '3V3' ? '8 Takım' : '8 Oyuncu'}
+                    </option>
+                    <option value={4}>
+                      {format === 'CLUB_5V5' ? '4 Kulüp' : format === '3V3' ? '4 Takım' : '4 Oyuncu'}
+                    </option>
                   </select>
                 </div>
 

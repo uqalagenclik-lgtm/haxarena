@@ -1,6 +1,9 @@
 export type StadiumSize = 'small' | 'classic' | 'big' | 'stadium';
-export type StadiumThemeId = 'classic_day' | 'night_arena' | 'futsal_court' | 'snow_pitch';
-export const DEFAULT_STADIUM_THEME: StadiumThemeId = 'night_arena';
+export type StadiumThemeId =
+  | 'street_cage'
+  | 'atlantis_ruins'
+  | 'cyber_factory';
+export const DEFAULT_STADIUM_THEME: StadiumThemeId = 'street_cage';
 export type KickEffectId = 'classic' | 'flame' | 'electric' | 'emerald' | 'gold';
 export type GoalCelebrationId = 'confetti' | 'fireworks' | 'shockwave' | 'crown';
 export type PublicSkillTier = 'OPEN' | 'ACEMI' | 'ORTA' | 'PRO' | 'HARDPRO';
@@ -74,33 +77,26 @@ export interface StadiumThemeSpec {
 }
 
 export const STADIUM_THEMES: Record<StadiumThemeId, StadiumThemeSpec> = {
-  classic_day: {
-    id: 'classic_day',
-    name: 'Klasik Stadyum',
-    subtitle: 'Canlı yeşil çim ve klasik stadyum atmosferi',
-    accentColor: '#22c55e',
-    previewBg: 'linear-gradient(135deg, #1f5c37 0%, #2d7a4c 100%)',
+  street_cage: {
+    id: 'street_cage',
+    name: 'Mahalle Halı Saha',
+    subtitle: 'Gece ışıkları, tel örgüler ve mahalle atmosferi',
+    accentColor: '#4ade80',
+    previewBg: 'linear-gradient(135deg, #1b3622 0%, #2d5a34 60%, #182b1d 100%)',
   },
-  night_arena: {
-    id: 'night_arena',
-    name: 'Gece Arenası',
-    subtitle: 'Projektör ışıkları ve neon LED kenarlar',
-    accentColor: '#38bdf8',
-    previewBg: 'linear-gradient(135deg, #0b241d 0%, #113b31 100%)',
+  atlantis_ruins: {
+    id: 'atlantis_ruins',
+    name: 'Atlantis Tapınağı',
+    subtitle: 'Batık antik mermer arena, mercanlar ve sualtı baloncukları',
+    accentColor: '#2dd4bf',
+    previewBg: 'linear-gradient(135deg, #0d3b46 0%, #1d6a75 55%, #0a2d38 100%)',
   },
-  futsal_court: {
-    id: 'futsal_court',
-    name: 'Futsal Salonu',
-    subtitle: 'Parlak parke zemin ve kapalı salon',
-    accentColor: '#f59e0b',
-    previewBg: 'linear-gradient(135deg, #7c4a21 0%, #a1622a 100%)',
-  },
-  snow_pitch: {
-    id: 'snow_pitch',
-    name: 'Karlı Stadyum',
-    subtitle: 'Kış atmosferi, kar taneleri ve turuncu top',
-    accentColor: '#93c5fd',
-    previewBg: 'linear-gradient(135deg, #476878 0%, #6d8fa0 100%)',
+  cyber_factory: {
+    id: 'cyber_factory',
+    name: 'Çelik Fabrika',
+    subtitle: 'Perçinli demir zemin, sarı şeritler ve sanayi arenası',
+    accentColor: '#facc15',
+    previewBg: 'linear-gradient(135deg, #27272a 0%, #4b4844 55%, #1c1b1a 100%)',
   },
 };
 
@@ -140,58 +136,61 @@ export interface StadiumSpec {
   penaltyHalfHeight: number;
 }
 
+// All 4 stadium sizes are mathematically 1:1 locked to the master stadium map aspect & geometry
+// (pw/ph = 2.052, gh/ph = 0.3312, gd/pw = 0.0823, ccr/ph = 0.3247) so goalposts, nets, lines &
+// center circles align pixel-perfectly on EVERY map and EVERY stadium size!
 export const STADIUMS: Record<StadiumSize, StadiumSpec> = {
   small: {
     id: 'small',
     label: 'Küçük (Small)',
     pitchHalfWidth: 380,
     pitchHalfHeight: 185,
-    outerHalfWidth: 430,
-    outerHalfHeight: 230,
-    goalHalfHeight: 66,
-    goalDepth: 34,
+    outerHalfWidth: 435,
+    outerHalfHeight: 224,
+    goalHalfHeight: 61,
+    goalDepth: 31,
     centerCircleRadius: 60,
-    penaltyWidth: 95,
-    penaltyHalfHeight: 105,
+    penaltyWidth: 112,
+    penaltyHalfHeight: 108,
   },
   classic: {
     id: 'classic',
     label: 'Klasik (Classic)',
-    pitchHalfWidth: 460,
+    pitchHalfWidth: 462,
     pitchHalfHeight: 225,
-    outerHalfWidth: 520,
-    outerHalfHeight: 275,
-    goalHalfHeight: 74,
+    outerHalfWidth: 526,
+    outerHalfHeight: 272,
+    goalHalfHeight: 75,
     goalDepth: 38,
-    centerCircleRadius: 72,
-    penaltyWidth: 115,
-    penaltyHalfHeight: 125,
+    centerCircleRadius: 73,
+    penaltyWidth: 136,
+    penaltyHalfHeight: 131,
   },
   big: {
     id: 'big',
     label: 'Büyük (3v3)',
-    pitchHalfWidth: 560,
-    pitchHalfHeight: 265,
+    pitchHalfWidth: 554,
+    pitchHalfHeight: 270,
     outerHalfWidth: 630,
-    outerHalfHeight: 320,
-    goalHalfHeight: 86,
-    goalDepth: 42,
-    centerCircleRadius: 85,
-    penaltyWidth: 135,
-    penaltyHalfHeight: 148,
+    outerHalfHeight: 326,
+    goalHalfHeight: 89,
+    goalDepth: 46,
+    centerCircleRadius: 88,
+    penaltyWidth: 163,
+    penaltyHalfHeight: 158,
   },
   stadium: {
     id: 'stadium',
     label: 'Stadyum (5v5)',
-    pitchHalfWidth: 740,
+    pitchHalfWidth: 698,
     pitchHalfHeight: 340,
-    outerHalfWidth: 820,
-    outerHalfHeight: 400,
-    goalHalfHeight: 102,
-    goalDepth: 48,
-    centerCircleRadius: 100,
-    penaltyWidth: 170,
-    penaltyHalfHeight: 180,
+    outerHalfWidth: 794,
+    outerHalfHeight: 410,
+    goalHalfHeight: 113,
+    goalDepth: 57,
+    centerCircleRadius: 110,
+    penaltyWidth: 205,
+    penaltyHalfHeight: 199,
   },
 };
 
@@ -202,7 +201,7 @@ export const PHYSICS = {
   SNAPSHOT_RATE: 60,
 
   PLAYER_RADIUS: 15,
-  BALL_RADIUS: 8.6,
+  BALL_RADIUS: 7.6,
   POST_RADIUS: 8,
 
   // Exact 120 Hz mathematical equivalent of Original HaxBall Classic (60 Hz):
@@ -233,12 +232,12 @@ export const PHYSICS = {
   PLAYER_WALL_BOUNCE: 0.0,
   PLAYER_POST_BOUNCE: 0.5,
 
-  // Original HaxBall Classic kick scaled cleanly to 8.6 ball: reach = 15 + 8.6 + 4 = 27.6, kickStrength = 2.5 @ 120Hz
-  KICK_REACH: 27.6,
+  // Original HaxBall Classic kick scaled cleanly to 7.6 ball: reach = 15 + 7.6 + 4 = 26.6, kickStrength = 2.5 @ 120Hz
+  KICK_REACH: 26.6,
   KICK_STRENGTH: 2.5,
   KICK_FLASH_TICKS: 18,
-  /** Enough time for celebration particles + instant broadcast goal replay */
-  GOAL_CELEBRATION_SEC: 3.6,
+  /** Enough time for celebration shake + dramatic zoom-out + full REC goal replay until ball hits net */
+  GOAL_CELEBRATION_SEC: 4.6,
   RECONNECT_GRACE_SEC: 20,
 } as const;
 

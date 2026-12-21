@@ -452,72 +452,90 @@ export function ProfileView({
   const activeEmblem: AvatarEmblemId =
     (isViewingSelf ? draftEmblem : profile.avatarEmblem) || 'number';
 
-  const careerMilestones = [
-    {
-      id: 'first_win',
-      label: 'İlk Zafer',
-      desc: 'İlk galibiyetini al',
-      current: profile.wins,
-      target: 1,
-      color: '#34d399',
-    },
-    {
-      id: 'ten_wins',
-      label: 'Arena Savaşçısı',
-      desc: '10 galibiyete ulaş',
-      current: profile.wins,
-      target: 10,
-      color: '#22d3ee',
-    },
-    {
-      id: 'goal_machine',
-      label: 'Gol Makinesi',
-      desc: '10 gol at',
-      current: profile.goals,
-      target: 10,
-      color: '#facc15',
-    },
-    {
-      id: 'legend_scorer',
-      label: 'Efsane Golcü',
-      desc: '50 gol barajını aş',
-      current: profile.goals,
-      target: 50,
-      color: '#f97316',
-    },
-    {
-      id: 'playmaker',
-      label: 'Oyun Kurucu',
-      desc: '5 asist yap',
-      current: profile.assists,
-      target: 5,
-      color: '#818cf8',
-    },
-    {
-      id: 'panther_gk',
-      label: 'Panter Eldiven',
-      desc: '10 kurtarış yap',
-      current: profile.saves,
-      target: 10,
-      color: '#38bdf8',
-    },
-    {
-      id: 'cup_winner',
-      label: 'Turnuva Şampiyonu',
-      desc: 'Resmi kupa kaldır',
-      current: profile.trophies,
-      target: 1,
-      color: '#fde047',
-    },
-    {
-      id: 'flame_streak',
-      label: 'Alevli Seri',
-      desc: '5 üst üste kupa serisi',
-      current: profile.championStreak,
-      target: 5,
-      color: '#fb7185',
-    },
-  ];
+  const serverAchievements = detail.progression?.achievements;
+  const careerMilestones = serverAchievements
+    ? serverAchievements.map((a) => ({
+        id: a.key,
+        label: a.title,
+        desc: a.description,
+        current: a.progress,
+        target: a.target,
+        color: a.accentColor,
+        rewardTitle: a.rewardTitle,
+        xpReward: a.xpReward,
+      }))
+    : [
+        {
+          id: 'first_win',
+          label: 'İlk Zafer',
+          desc: 'İlk galibiyetini al',
+          current: profile.wins,
+          target: 1,
+          color: '#34d399',
+          rewardTitle: 'Arena Çaylağı',
+          xpReward: 100,
+        },
+        {
+          id: 'ten_wins',
+          label: 'Arena Savaşçısı',
+          desc: '10 galibiyete ulaş',
+          current: profile.wins,
+          target: 10,
+          color: '#22d3ee',
+          rewardTitle: 'Arena Savaşçısı',
+          xpReward: 240,
+        },
+        {
+          id: 'goal_machine',
+          label: 'Keskin Nişancı',
+          desc: '10 gol at',
+          current: profile.goals,
+          target: 10,
+          color: '#facc15',
+          rewardTitle: 'Keskin Nişancı',
+          xpReward: 180,
+        },
+        {
+          id: 'legend_scorer',
+          label: 'Efsane Golcü',
+          desc: '50 gol barajını aş',
+          current: profile.goals,
+          target: 50,
+          color: '#f97316',
+          rewardTitle: 'Efsane Golcü',
+          xpReward: 400,
+        },
+        {
+          id: 'playmaker',
+          label: 'Oyun Kurucu',
+          desc: '10 asist yap',
+          current: profile.assists,
+          target: 10,
+          color: '#818cf8',
+          rewardTitle: 'Maestro',
+          xpReward: 200,
+        },
+        {
+          id: 'panther_gk',
+          label: 'Çelik Duvar',
+          desc: '15 kurtarış yap',
+          current: profile.saves,
+          target: 15,
+          color: '#38bdf8',
+          rewardTitle: 'Çelik Duvar',
+          xpReward: 240,
+        },
+        {
+          id: 'cup_winner',
+          label: 'Kupa Fatihi',
+          desc: 'Resmi kupa kaldır',
+          current: profile.trophies,
+          target: 1,
+          color: '#fde047',
+          rewardTitle: 'Kupa Fatihi',
+          xpReward: 500,
+        },
+      ];
   const unlockedMilestoneCount = careerMilestones.filter((m) => m.current >= m.target).length;
 
   const seasonProgressPct = Math.min(
@@ -662,6 +680,11 @@ export function ProfileView({
                     title={profile.equippedTitle}
                     accentColor={equippedTitleObj?.accentColor || '#facc15'}
                   />
+                )}
+                {!profile.isGuest && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-black text-amber-200">
+                    SEVİYE {detail.progression?.level ?? profile.level ?? 1}
+                  </span>
                 )}
               </div>
 
@@ -1159,7 +1182,17 @@ export function ProfileView({
                     </div>
                     <div className="mt-2.5 text-xs font-extrabold text-white">{m.label}</div>
                     <div className="text-[10px] text-slate-400 mt-0.5">{m.desc}</div>
-                    <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-slate-900">
+                    {m.rewardTitle && (
+                      <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                        <span className="text-slate-400 truncate">
+                          Unvan: <strong style={{ color: m.color }}>{m.rewardTitle}</strong>
+                        </span>
+                        <span className="font-mono font-bold text-amber-300/80 shrink-0">
+                          +{m.xpReward} XP
+                        </span>
+                      </div>
+                    )}
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-900">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{ width: `${pct}%`, backgroundColor: m.color }}

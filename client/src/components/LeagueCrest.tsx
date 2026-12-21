@@ -133,17 +133,27 @@ export function LeagueCrest({
       <svg viewBox="0 0 100 100" width={px} height={px} className="overflow-visible">
         <defs>
           <linearGradient id={`${uid}_metal`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor={p.light} />
-            <stop offset="48%" stopColor={p.primary} />
-            <stop offset="100%" stopColor={p.dark} />
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="18%" stopColor={p.light} />
+            <stop offset="52%" stopColor={p.primary} />
+            <stop offset="86%" stopColor={p.dark} />
+            <stop offset="100%" stopColor={p.primary} />
           </linearGradient>
           <linearGradient id={`${uid}_inner`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#1e293b" />
-            <stop offset="100%" stopColor="#090d16" />
+            <stop offset="55%" stopColor="#0f172a" />
+            <stop offset="100%" stopColor="#050811" />
           </linearGradient>
-          <radialGradient id={`${uid}_gem`} cx="35%" cy="30%" r="70%">
+          <linearGradient id={`${uid}_facet`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.18" />
+            <stop offset="50%" stopColor="#ffffff" stopOpacity="0.04" />
+            <stop offset="50.1%" stopColor="#000000" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#000000" stopOpacity="0.08" />
+          </linearGradient>
+          <radialGradient id={`${uid}_gem`} cx="32%" cy="28%" r="72%">
             <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="45%" stopColor={p.gem} />
+            <stop offset="35%" stopColor={p.light} />
+            <stop offset="68%" stopColor={p.gem} />
             <stop offset="100%" stopColor={p.dark} />
           </radialGradient>
         </defs>
@@ -191,13 +201,17 @@ export function LeagueCrest({
           />
         )}
 
-        {/* Main Shield Body */}
+        {/* Main Shield Body + 3D Split-Facet Sculpting */}
         <path
           d="M50 12 L82 23 L78 62 C76 76 62 86 50 93 C38 86 24 76 22 62 L18 23 Z"
           fill={`url(#${uid}_metal)`}
           stroke={p.light}
           strokeWidth="2.4"
           strokeLinejoin="round"
+        />
+        <path
+          d="M50 12 L82 23 L78 62 C76 76 62 86 50 93 C38 86 24 76 22 62 L18 23 Z"
+          fill={`url(#${uid}_facet)`}
         />
 
         {/* Inner Dark Recess */}
@@ -206,6 +220,16 @@ export function LeagueCrest({
           fill={`url(#${uid}_inner)`}
           stroke={p.dark}
           strokeWidth="2"
+        />
+        {/* Crisp Vertical 3D Center Ridge Inside Shield */}
+        <line
+          x1="50"
+          y1="21"
+          x2="50"
+          y2="83"
+          stroke={p.light}
+          strokeOpacity="0.16"
+          strokeWidth="1.2"
         />
 
         {/* Subtle Inner V-Bevel */}

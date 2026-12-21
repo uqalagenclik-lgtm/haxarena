@@ -16,6 +16,7 @@ import type {
   PlayerRewardDTO,
   ProfileBannerId,
   ProfileDetailResponse,
+  ProgressionOverviewDTO,
   RankedMode,
   RoomSummary,
   SeasonInfo,
@@ -116,6 +117,25 @@ export const api = {
     }
     return res;
   },
+
+  // Daily Quests, Achievements & Titles
+  getMyProgression: () => request<{ progression: ProgressionOverviewDTO }>('/api/quests/me'),
+
+  claimDailyQuest: (questKey: string) =>
+    request<{
+      xpAwarded: number;
+      bonusAwarded: number;
+      progression: ProgressionOverviewDTO;
+      profile: UserProfile;
+    }>(`/api/quests/daily/${encodeURIComponent(questKey)}/claim`, {
+      method: 'POST',
+    }),
+
+  equipTitle: (rewardId: string | null) =>
+    request<{ progression: ProgressionOverviewDTO; profile: UserProfile }>('/api/quests/title', {
+      method: 'PATCH',
+      body: JSON.stringify({ rewardId }),
+    }),
 
   // Leaderboard
   getPlayerLeaderboard: (mode: RankedMode = 'RANKED_3V3') =>
