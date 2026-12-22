@@ -23,6 +23,10 @@ interface GameCanvasProps {
   canControl: boolean;
   onOpenChatHotkey?: () => void;
   onFpsUpdate?: (fps: number) => void;
+  /** Optional direct WebRTC P2P snapshot subscriber (bypasses server snapshots) */
+  subscribeP2PSnapshot?: (cb: (snap: GameSnapshot) => void) => () => void;
+  /** Optional direct WebRTC P2P input sender (bypasses server game:input) */
+  onP2PInput?: (input: InputState) => void;
 }
 
 const GAME_KEYS = new Set([
@@ -77,6 +81,8 @@ export function GameCanvas({
   canControl,
   onOpenChatHotkey,
   onFpsUpdate,
+  subscribeP2PSnapshot,
+  onP2PInput,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CanvasRenderer>(new CanvasRenderer());
@@ -111,13 +117,22 @@ export function GameCanvas({
       renderer.pushChatBubble(msg.senderId, msg.content, msg.team, false, 2000);
     };
 
+    if (subscribeP2PSnapshot) {
+      const unsubP2P = subscribeP2PSnapshot(handleSnapshot);
+      socket.on('chat:message', handleRoomChatBubble);
+      return () => {
+        unsubP2P();
+        socket.off('chat:message', handleRoomChatBubble);
+      };
+    }
+
     socket.on('game:snapshot', handleSnapshot);
     socket.on('chat:message', handleRoomChatBubble);
     return () => {
       socket.off('game:snapshot', handleSnapshot);
       socket.off('chat:message', handleRoomChatBubble);
     };
-  }, [socket]);
+  }, [socket, subscribeP2PSnapshot]);
 
   useEffect(() => {
     if (!socket) return;
@@ -172,7 +187,11 @@ export function GameCanvas({
         next.sprint !== prev.sprint
       ) {
         lastInputRef.current = next;
-        socket.emit('game:input', next);
+        if (onP2PInput) {
+          onP2PInput(next);
+        } else {
+          socket.emit('game:input', next);
+        }
       }
     };
 

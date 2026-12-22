@@ -75,6 +75,8 @@ interface GameRoom {
   bannedKeys: Set<string>;
   paused: boolean;
   pausedBy: string | null;
+  isP2PHosted: boolean;
+  matchSerial: number;
   slots: Map<string, InternalSlot>; // key = slot.id (playerKey or botId)
   engine: PhysicsEngine;
   interval: NodeJS.Timeout | null;
@@ -1081,12 +1083,15 @@ export class RoomManager {
 
     room.paused = false;
     room.pausedBy = null;
+    room.matchSerial++;
     this.stopRoomLoop(room);
     room.engine.stopMatch();
     room.matchFinishedHandled = false;
     this.ensureWarmupLoop(room);
     this.emitRoomState(room);
-    this.io.to(room.id).emit('game:snapshot', room.engine.getSnapshot());
+    if (!room.isP2PHosted) {
+      this.io.to(room.id).emit('game:snapshot', room.engine.getSnapshot());
+    }
     this.broadcastRoomList();
   }
 
@@ -1664,6 +1669,8 @@ export class RoomManager {
       bannedKeys: new Set(),
       paused: false,
       pausedBy: null,
+      isP2PHosted: config.mode === 'CUSTOM' && !config.isOfficial,
+      matchSerial: 0,
       slots: new Map(),
       engine: null as unknown as PhysicsEngine,
       interval: null,
@@ -1711,6 +1718,7 @@ export class RoomManager {
   private startRoomMatch(room: GameRoom): void {
     this.stopRoomLoop(room);
     room.matchFinishedHandled = false;
+    room.matchSerial++;
     room.engine.setStadium(room.config.stadiumSize);
     room.engine.setRules(room.config.scoreLimit, room.config.timeLimitSec);
 
@@ -1726,12 +1734,19 @@ export class RoomManager {
     room.afkWarned.clear();
     room.afkUserIds.clear();
 
-    this.startRoomLoop(room);
-    this.io.to(room.id).emit('game:snapshot', room.engine.getSnapshot());
+    // True WebRTC P2P Host rooms run 120 Hz physics in the Host's Web Worker — zero server tick load!
+    if (!room.isP2PHosted) {
+      this.startRoomLoop(room);
+      this.io.to(room.id).emit('game:snapshot', room.engine.getSnapshot());
+    }
   }
 
   private ensureWarmupLoop(room: GameRoom): void {
     if (room.engine.phase !== 'WAITING') return;
+    if (room.isP2PHosted) {
+      room.engine.warmupActive = true;
+      return;
+    }
     const hasHuman = Array.from(room.slots.values()).some((s) => !s.isBot && s.connected);
     if (!hasHuman) return;
 
@@ -1745,6 +1760,101 @@ export class RoomManager {
       this.startRoomLoop(room);
     }
     this.io.to(room.id).emit('game:snapshot', room.engine.getSnapshot());
+  }
+
+  public forwardP2PSignal(
+    socketId: string,
+    targetPlayerId: string,
+    kind: 'offer' | 'answer' | 'ice',
+    data: unknown
+  ): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !room.isP2PHosted) return;
+    const targetSlot = room.slots.get(targetPlayerId);
+    if (!targetSlot?.socketId) return;
+    this.io.to(targetSlot.socketId).emit('p2p:signal', {
+      fromPlayerId: ref.slotId,
+      kind,
+      data,
+    });
+  }
+
+  public forwardP2PRelay(
+    socketId: string,
+    targetPlayerId: string,
+    channel: 'fast' | 'reliable',
+    data: unknown
+  ): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !room.isP2PHosted) return;
+    const targetSlot = room.slots.get(targetPlayerId);
+    if (!targetSlot?.socketId) return;
+    if (channel === 'fast') {
+      this.io.volatile.to(targetSlot.socketId).emit('p2p:relay', {
+        fromPlayerId: ref.slotId,
+        channel,
+        data,
+      });
+    } else {
+      this.io.to(targetSlot.socketId).emit('p2p:relay', {
+        fromPlayerId: ref.slotId,
+        channel,
+        data,
+      });
+    }
+  }
+
+  public handleP2PMatchEvent(
+    socketId: string,
+    payload: {
+      type: 'goal' | 'ended';
+      redScore: number;
+      blueScore: number;
+      timeRemainingSec: number;
+      isOvertime: boolean;
+      goal?: {
+        scoringTeam: Team;
+        scorerName: string;
+        assistName: string | null;
+        isOwnGoal: boolean;
+        isGoldenGoal: boolean;
+      };
+      winnerTeam?: Team;
+      summary?: MatchEndSummary;
+    }
+  ): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !room.isP2PHosted || room.hostId !== ref.slotId) return;
+
+    room.engine.redScore = payload.redScore;
+    room.engine.blueScore = payload.blueScore;
+    room.engine.timeRemainingSec = payload.timeRemainingSec;
+    room.engine.isOvertime = payload.isOvertime;
+
+    if (payload.type === 'goal' && payload.goal) {
+      const info = payload.goal;
+      const assistText = info.assistName ? ` (Asist: ${info.assistName})` : '';
+      const text = info.isOwnGoal
+        ? `Kendi kalesine gol! (${info.scorerName})`
+        : `${info.isGoldenGoal ? 'ALTIN GOL! ' : 'GOL! '}${info.scorerName}${assistText}`;
+      this.sendSystemChat(room.id, text);
+      this.broadcastRoomList();
+    } else if (payload.type === 'ended') {
+      room.engine.phase = 'FINISHED';
+      room.paused = false;
+      room.pausedBy = null;
+      if (payload.summary) {
+        this.io.to(room.id).emit('game:ended', payload.summary);
+      }
+      this.emitRoomState(room);
+      this.broadcastRoomList();
+    }
   }
 
   private startRoomLoop(room: GameRoom): void {
@@ -2609,6 +2719,8 @@ export class RoomManager {
       paused: room.paused,
       pausedBy: room.pausedBy,
       bannedCount: room.bannedKeys.size,
+      isP2PHosted: room.isP2PHosted,
+      matchSerial: room.matchSerial,
       winStreak: room.winStreak,
       winStreakTeam: room.winStreakTeam,
       pickPhase: room.pickPhase,

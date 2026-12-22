@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -45,6 +45,7 @@ import { CustomRoomLobby } from '../components/CustomRoomLobby';
 import { LeagueCrest } from '../components/LeagueCrest';
 import { ChampionCupBadge } from '../components/ChampionCupBadge';
 import { soundEngine } from '../audio/SoundEngine';
+import { P2PTransport, type P2PConnectionStatus } from '../p2p/P2PTransport';
 
 interface MatchViewProps {
   socket: TypedSocket;
@@ -103,6 +104,73 @@ export function MatchView({
   const [warmupMode, setWarmupMode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [pickSecLeft, setPickSecLeft] = useState<number>(PICK_PHASE_DURATION_SEC);
+
+  // True WebRTC P2P Host & Peer Transport (active for Custom P2P rooms)
+  const [p2pStatus, setP2pStatus] = useState<P2PConnectionStatus | null>(null);
+  const [p2pPingMs, setP2pPingMs] = useState<number | null>(null);
+  const p2pTransportRef = useRef<P2PTransport | null>(null);
+  const p2pSnapListenersRef = useRef<Set<(snap: GameSnapshot) => void>>(new Set());
+
+  const subscribeP2PSnapshot = useCallback((cb: (snap: GameSnapshot) => void) => {
+    p2pSnapListenersRef.current.add(cb);
+    return () => {
+      p2pSnapListenersRef.current.delete(cb);
+    };
+  }, []);
+
+  const handleP2PInput = useCallback((input: Parameters<P2PTransport['sendInput']>[0]) => {
+    p2pTransportRef.current?.sendInput(input);
+  }, []);
+
+  useEffect(() => {
+    if (!room.isP2PHosted) {
+      setP2pStatus(null);
+      setP2pPingMs(null);
+      return;
+    }
+
+    const transport = new P2PTransport(socket, localPlayerId, {
+      onSnapshot: (snap) => {
+        for (const fn of p2pSnapListenersRef.current) {
+          fn(snap);
+        }
+        setLiveScore((prev) => {
+          if (
+            prev.red === snap.redScore &&
+            prev.blue === snap.blueScore &&
+            prev.time === snap.timeRemainingSec &&
+            prev.overtime === snap.isOvertime
+          ) {
+            return prev;
+          }
+          return {
+            red: snap.redScore,
+            blue: snap.blueScore,
+            time: snap.timeRemainingSec,
+            overtime: snap.isOvertime,
+          };
+        });
+      },
+      onSound: (sound) => {
+        soundEngine.play(sound);
+      },
+      onStatusChange: (status, ms) => {
+        setP2pStatus(status);
+        if (ms !== null) setP2pPingMs(ms);
+      },
+    });
+    p2pTransportRef.current = transport;
+    return () => {
+      transport.destroy();
+      p2pTransportRef.current = null;
+    };
+  }, [socket, room.id, room.isP2PHosted, localPlayerId]);
+
+  useEffect(() => {
+    if (room.isP2PHosted && p2pTransportRef.current) {
+      p2pTransportRef.current.syncRoom(room);
+    }
+  }, [room]);
 
   // Live 1s ticking countdown during 30s Captain Pick Phase
   useEffect(() => {
@@ -344,7 +412,8 @@ export function MatchView({
         blueScore={liveScore.blue}
         timeRemainingSec={liveScore.time}
         isOvertime={liveScore.overtime}
-        pingMs={pingMs}
+        pingMs={room.isP2PHosted && p2pPingMs !== null ? p2pPingMs : pingMs}
+        p2pStatus={room.isP2PHosted ? p2pStatus : null}
         fps={fps}
         cameraZoom={cameraZoom}
         onSelectZoom={handleSelectZoom}
@@ -370,6 +439,8 @@ export function MatchView({
             canControl={canControl}
             onOpenChatHotkey={handleOpenChatHotkey}
             onFpsUpdate={setFps}
+            subscribeP2PSnapshot={room.isP2PHosted ? subscribeP2PSnapshot : undefined}
+            onP2PInput={room.isP2PHosted ? handleP2PInput : undefined}
           />
 
           {/* Pro Host In-Match Floating Control Bar (Pause [P], Restart, Return to Lobby) */}

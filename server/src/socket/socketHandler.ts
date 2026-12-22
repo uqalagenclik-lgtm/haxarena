@@ -468,6 +468,21 @@ export function setupSocketServer(
       roomManager.handleQuickChat(socket.id, quickId);
     });
 
+    socket.on('p2p:signal', (payload) => {
+      if (!payload?.targetPlayerId || !payload.kind) return;
+      roomManager.forwardP2PSignal(socket.id, payload.targetPlayerId, payload.kind, payload.data);
+    });
+
+    socket.on('p2p:relay', (payload) => {
+      if (!payload?.targetPlayerId || !payload.channel) return;
+      roomManager.forwardP2PRelay(socket.id, payload.targetPlayerId, payload.channel, payload.data);
+    });
+
+    socket.on('p2p:matchEvent', (payload) => {
+      if (!payload?.type) return;
+      roomManager.handleP2PMatchEvent(socket.id, payload);
+    });
+
     socket.on('chat:send', (content) => {
       roomManager.handleChatSend(socket.id, content);
     });

@@ -792,16 +792,16 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
                 </select>
               </div>
 
-              {/* Pure Pro Host Mode Info Banner */}
+              {/* Pure WebRTC P2P Host Mode Info Banner */}
               {mode === 'CUSTOM' && (
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-1">
                   <div className="flex items-center gap-1.5 font-extrabold text-emerald-300">
-                    <Zap className="h-3.5 w-3.5" /> Pro Host Sunucu Modu Aktif
+                    <Zap className="h-3.5 w-3.5" /> WebRTC P2P Host Modu (0 ms)
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
-                    Gelen oyuncular orta alanda bekler; sürükle-bırak takım yönetimi, Admin atama,
-                    Duraklatma, Ban ve Bot Ekleme sende olur. <strong>Alt-Tab attığında maç asla durmaz</strong> ve
-                    herkes minimum ms ile akıcı oynar.
+                    Bilgisayarın gerçek <strong>P2P Host (UDP)</strong> olur; oyuncular yurt dışı sunucuya uğramadan
+                    doğrudan sana bağlanır. <strong>120 Hz Web Worker + Alt-Tab Koruması</strong> sayesinde
+                    Alt-Tab attığında maç asla durmaz!
                   </p>
                 </div>
               )}

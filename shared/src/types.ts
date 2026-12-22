@@ -541,6 +541,10 @@ export interface RoomState {
   paused?: boolean;
   pausedBy?: string | null;
   bannedCount?: number;
+  /** True when the room runs true WebRTC P2P Host physics in the Host's browser Web Worker */
+  isP2PHosted?: boolean;
+  /** Monotonic counter bumped on match start / restart / stop so P2P Host & Peers stay locked in sync */
+  matchSerial?: number;
   winStreak?: number;
   winStreakTeam?: Team | null;
   pickPhase?: PickPhaseState | null;
@@ -937,6 +941,26 @@ export interface ClientToServerEvents {
   ) => void;
   'game:input': (input: InputState) => void;
   'game:quickChat': (id: QuickChatId) => void;
+  'p2p:signal': (payload: {
+    targetPlayerId: string;
+    kind: 'offer' | 'answer' | 'ice';
+    data: unknown;
+  }) => void;
+  'p2p:relay': (payload: {
+    targetPlayerId: string;
+    channel: 'fast' | 'reliable';
+    data: unknown;
+  }) => void;
+  'p2p:matchEvent': (payload: {
+    type: 'goal' | 'ended';
+    redScore: number;
+    blueScore: number;
+    timeRemainingSec: number;
+    isOvertime: boolean;
+    goal?: GoalEventInfo;
+    winnerTeam?: Team;
+    summary?: MatchEndSummary;
+  }) => void;
   'chat:send': (content: string) => void;
   'queue:join': (
     mode: RankedMode,
@@ -1020,6 +1044,16 @@ export interface ServerToClientEvents {
   'game:sound': (sound: SoundEffectType) => void;
   'game:quickChat': (event: TeamQuickChatEvent) => void;
   'game:ended': (summary: MatchEndSummary) => void;
+  'p2p:signal': (payload: {
+    fromPlayerId: string;
+    kind: 'offer' | 'answer' | 'ice';
+    data: unknown;
+  }) => void;
+  'p2p:relay': (payload: {
+    fromPlayerId: string;
+    channel: 'fast' | 'reliable';
+    data: unknown;
+  }) => void;
   'chat:message': (msg: RoomChatMessage) => void;
   'queue:status': (status: QueueStatus) => void;
   'queue:matched': (room: RoomState) => void;

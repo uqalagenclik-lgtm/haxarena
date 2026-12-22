@@ -12,6 +12,7 @@ import {
 import { useState } from 'react';
 import type { RoomState, UserProfile } from '@haxarena/shared';
 import type { CameraZoomMode } from '../game/CanvasRenderer';
+import type { P2PConnectionStatus } from '../p2p/P2PTransport';
 import { RankBadge } from './RankBadge';
 import { AudioMixerControl } from './AudioMixerControl';
 
@@ -23,6 +24,7 @@ interface GameHUDProps {
   timeRemainingSec: number;
   isOvertime: boolean;
   pingMs: number;
+  p2pStatus?: P2PConnectionStatus | null;
   fps?: number;
   cameraZoom?: CameraZoomMode;
   onSelectZoom?: (zoom: CameraZoomMode) => void;
@@ -47,6 +49,7 @@ export function GameHUD({
   timeRemainingSec,
   isOvertime,
   pingMs,
+  p2pStatus,
   fps,
   cameraZoom,
   onSelectZoom,
@@ -228,9 +231,37 @@ export function GameHUD({
         )}
 
         <div
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
-          title="Canlı Ping"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1.5 text-xs font-mono"
+          title={
+            p2pStatus === 'P2P_HOST'
+              ? 'WebRTC P2P Host • 0 ms Yerel 120 Hz Fizik (Alt-Tab Korumalı)'
+              : p2pStatus === 'P2P_UDP'
+                ? 'Doğrudan WebRTC P2P UDP Bağlantısı'
+                : p2pStatus === 'P2P_RELAY'
+                  ? 'Otomatik Yedek Röle (NAT/CGNAT)'
+                  : 'Canlı Ping'
+          }
         >
+          {p2pStatus === 'P2P_HOST' && (
+            <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[10px] font-extrabold text-emerald-300 tracking-wide">
+              P2P HOST
+            </span>
+          )}
+          {p2pStatus === 'P2P_UDP' && (
+            <span className="rounded bg-cyan-500/20 px-1 py-0.5 text-[10px] font-extrabold text-cyan-300 tracking-wide">
+              P2P UDP
+            </span>
+          )}
+          {p2pStatus === 'P2P_RELAY' && (
+            <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-extrabold text-amber-300 tracking-wide">
+              RELAY
+            </span>
+          )}
+          {p2pStatus === 'P2P_CONNECTING' && (
+            <span className="rounded bg-slate-700/80 px-1 py-0.5 text-[10px] font-bold text-slate-300">
+              P2P...
+            </span>
+          )}
           <Wifi className={`h-3.5 w-3.5 ${pingColor}`} />
           <span className={pingColor}>{pingMs} ms</span>
         </div>
