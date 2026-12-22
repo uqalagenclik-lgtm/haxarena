@@ -53,11 +53,35 @@ export function HowToPlayModal({ open, onClose }: HowToPlayModalProps) {
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/60 p-3 border border-slate-800/80">
-                <div className="text-xs text-slate-400 mb-1.5">Şut Çekme (Kick)</div>
+                <div className="text-xs text-slate-400 mb-1.5">Normal Pas / Şut</div>
                 <div className="flex flex-wrap gap-1.5">
                   <kbd className="rounded bg-slate-800 px-2 py-1 text-xs font-mono text-white border border-slate-700">Space</kbd>
+                  <span className="text-slate-500 self-center">veya</span>
                   <kbd className="rounded bg-slate-800 px-2 py-1 text-xs font-mono text-white border border-slate-700">X</kbd>
-                  <kbd className="rounded bg-slate-800 px-2 py-1 text-xs font-mono text-white border border-slate-700">Z</kbd>
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/60 p-3 border border-amber-500/30">
+                <div className="text-xs text-amber-300 mb-1.5 font-semibold">Power Şut (Alevli Vuruş)</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <kbd className="rounded bg-amber-500/20 px-2 py-1 text-xs font-mono font-bold text-amber-200 border border-amber-400/40">F</kbd>
+                  <span className="text-xs text-slate-400">Çok sert alevli roket şut</span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-950/60 p-3 border border-cyan-500/30">
+                <div className="text-xs text-cyan-300 mb-1.5 font-semibold">Falso Pas & Şut (Kavisli)</div>
+                <div className="space-y-1 text-xs text-slate-300">
+                  <div className="flex items-center gap-1.5">
+                    <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-cyan-300 border border-slate-700">Z</kbd>
+                    <span>+</span>
+                    <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-white border border-slate-700">Space / X</kbd>
+                    <span className="text-slate-400">Sol Falso</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-cyan-300 border border-slate-700">C</kbd>
+                    <span>+</span>
+                    <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-white border border-slate-700">Space / X</kbd>
+                    <span className="text-slate-400">Sağ Falso</span>
+                  </div>
                 </div>
               </div>
               <div className="rounded-lg bg-slate-950/60 p-3 border border-slate-800/80">

@@ -313,9 +313,6 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
   const [scoreLimit, setScoreLimit] = useState(3);
   const [timeLimitSec, setTimeLimitSec] = useState(180);
   const [mode, setMode] = useState<'CUSTOM' | 'CVC'>('CUSTOM');
-  const [skillTier, setSkillTier] = useState<PublicSkillTier>('OPEN');
-  const [autoPlay, setAutoPlay] = useState(true);
-  const [fillWithBots, setFillWithBots] = useState(false);
 
   // Password prompt modal for joining locked rooms
   const [lockedRoomTarget, setLockedRoomTarget] = useState<RoomSummary | null>(null);
@@ -345,7 +342,7 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
     e.preventDefault();
     setError(null);
     const payload: CreateRoomPayload = {
-      name,
+      name: name.trim() || `${user.username}'in Odası`,
       password: password.trim() || undefined,
       maxPlayersPerTeam,
       stadiumSize,
@@ -353,9 +350,9 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
       scoreLimit,
       timeLimitSec,
       mode,
-      skillTier: mode === 'CUSTOM' ? skillTier : undefined,
-      autoPlay: mode === 'CUSTOM' ? autoPlay : false,
-      fillWithBots: mode === 'CUSTOM' ? autoPlay && fillWithBots : false,
+      skillTier: 'OPEN',
+      autoPlay: false,
+      fillWithBots: false,
     };
     socket.emit('room:create', payload, (res) => {
       if (res.ok && res.room) {
@@ -795,58 +792,17 @@ export function CustomRoomsView({ socket, user, onEnteredRoom }: CustomRoomsView
                 </select>
               </div>
 
-              {/* Public Skill Tier + Auto-Play & Bot Fill Options */}
+              {/* Pure Pro Host Mode Info Banner */}
               {mode === 'CUSTOM' && (
-                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">Seviye Kategorisi</label>
-                    <select
-                      value={skillTier}
-                      onChange={(e) => setSkillTier(e.target.value as PublicSkillTier)}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-                    >
-                      {(Object.keys(PUBLIC_SKILL_TIERS) as PublicSkillTier[]).map((t) => (
-                        <option key={t} value={t}>
-                          {PUBLIC_SKILL_TIERS[t].label} ({PUBLIC_SKILL_TIERS[t].rangeLabel})
-                        </option>
-                      ))}
-                    </select>
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 font-extrabold text-emerald-300">
+                    <Zap className="h-3.5 w-3.5" /> Pro Host Sunucu Modu Aktif
                   </div>
-
-                  <label className="flex items-center justify-between gap-3 cursor-pointer text-xs border-t border-slate-800 pt-2">
-                    <div>
-                      <div className="font-bold text-white">Kazanan Sahada & Oto-Sıra</div>
-                      <div className="text-[11px] text-slate-400">
-                        Bekleyenler sırayla girer, eksik kalırsa kaptan 30 sn seçim yapar
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={autoPlay}
-                      onChange={(e) => {
-                        setAutoPlay(e.target.checked);
-                        if (!e.target.checked) setFillWithBots(false);
-                      }}
-                      className="h-4 w-4 accent-amber-400"
-                    />
-                  </label>
-
-                  {autoPlay && (
-                    <label className="flex items-center justify-between gap-3 cursor-pointer text-xs border-t border-slate-800 pt-2">
-                      <div>
-                        <div className="font-bold text-cyan-300">Eksiklere Bot Ekle</div>
-                        <div className="text-[11px] text-slate-400">
-                          Gerçek oyuncu katıldıkça botlar otomatik çıkar
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={fillWithBots}
-                        onChange={(e) => setFillWithBots(e.target.checked)}
-                        className="h-4 w-4 accent-cyan-400"
-                      />
-                    </label>
-                  )}
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Gelen oyuncular orta alanda bekler; sürükle-bırak takım yönetimi, Admin atama,
+                    Duraklatma, Ban ve Bot Ekleme sende olur. <strong>Alt-Tab attığında maç asla durmaz</strong> ve
+                    herkes minimum ms ile akıcı oynar.
+                  </p>
                 </div>
               )}
 

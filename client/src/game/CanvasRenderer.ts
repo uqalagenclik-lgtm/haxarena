@@ -272,6 +272,20 @@ export class CanvasRenderer {
     }
   }
 
+  /**
+   * Called when the player returns from Alt-Tab / background tab.
+   * Immediately snaps to the latest live snapshot with ZERO stale-buffer stutter or warp!
+   */
+  public onTabResume(): void {
+    if (this.buffer.length > 1) {
+      this.buffer = [this.buffer[this.buffer.length - 1]];
+    }
+    this.lastRenderMs = performance.now();
+    this.pred.initialized = false;
+    this.pred.accMs = 0;
+    this.ballFlameTrail.clear();
+  }
+
   private triggerShake(
     intensity: number,
     dirX = 0,
@@ -321,11 +335,12 @@ export class CanvasRenderer {
 
   private spawnImpact(imp: VisualImpactEvent): void {
     if (imp.type === 'kick') {
-      this.ballFlameTrail.triggerKick();
-      // Snappy directional micro-shake on shot + subtle 3D ball lift arc!
-      const boost = Math.max(0.85, Math.min(1.35, imp.intensity || 1));
-      this.triggerShake(2.6 * boost, 0, 0, 14, 0.76);
-      this.ballAltitudeVel = Math.max(this.ballAltitudeVel, 1.85 * boost);
+      const isPower = imp.shotType === 'power';
+      this.ballFlameTrail.triggerKick(imp.shotType ?? 'normal');
+      // Snappy directional micro-shake on shot + subtle 3D ball lift arc (extra punch on Power Shot [F]!)
+      const boost = Math.max(0.85, Math.min(isPower ? 1.75 : 1.25, imp.intensity || 1));
+      this.triggerShake((isPower ? 4.4 : 2.2) * boost, 0, 0, isPower ? 22 : 12, 0.76);
+      this.ballAltitudeVel = Math.max(this.ballAltitudeVel, (isPower ? 2.6 : 1.55) * boost);
       return;
     } else if (imp.type === 'post') {
       this.triggerShake(7.2 * (imp.intensity || 1), 0, 0, 32, 0.85);
@@ -599,7 +614,13 @@ export class CanvasRenderer {
       this.lastBallVx = snap.ball.vx;
       this.lastBallVy = snap.ball.vy;
 
-      this.ballFlameTrail.step(snap.ball.x, snap.ball.y, performance.now());
+      this.ballFlameTrail.step(
+        snap.ball.x,
+        snap.ball.y,
+        performance.now(),
+        snap.ball.shotType ?? 'normal',
+        snap.ball.spin ?? 0
+      );
 
       for (const p of snap.players) {
         // Progressive blazing fire/spark particles emanating from the burning disc & in-disc cup!
@@ -771,7 +792,10 @@ export class CanvasRenderer {
       iy /= len;
     }
 
-    const accel = this.localInput.kick ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+    const accel =
+      this.localInput.kick || this.localInput.powerKick
+        ? PHYSICS.PLAYER_KICKING_ACCEL
+        : PHYSICS.PLAYER_ACCEL;
 
     while (this.pred.accMs >= PHYSICS.TICK_MS) {
       this.pred.accMs -= PHYSICS.TICK_MS;

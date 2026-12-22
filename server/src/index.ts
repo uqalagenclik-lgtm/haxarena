@@ -39,12 +39,17 @@ app.use('/api/friends', friendRouter);
 app.use('/api/quests', questRouter);
 
 const httpServer = http.createServer(app);
+httpServer.keepAliveTimeout = 65000;
 httpServer.on('connection', (sock) => {
   sock.setNoDelay(true);
+  sock.setKeepAlive(true, 10000);
 });
 
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
   perMessageDeflate: false,
+  httpCompression: false,
+  pingInterval: 10000,
+  pingTimeout: 15000,
   cors: {
     origin: true,
     credentials: true,

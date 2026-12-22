@@ -280,6 +280,12 @@ export function setupSocketServer(
       if (typeof cb === 'function') cb(sentAt);
     });
 
+    socket.on('ping:report', (pingMs) => {
+      if (typeof pingMs === 'number' && Number.isFinite(pingMs)) {
+        roomManager.updatePlayerPing(socket.id, pingMs);
+      }
+    });
+
     socket.on('rooms:list', (cb) => {
       if (typeof cb === 'function') {
         cb(roomManager.getRoomSummaries());
@@ -404,6 +410,26 @@ export function setupSocketServer(
 
     socket.on('room:kickPlayer', (payload) => {
       roomManager.handleHostKickPlayer(socket.id, payload.targetPlayerId);
+    });
+
+    socket.on('room:banPlayer', (payload) => {
+      roomManager.handleHostBanPlayer(socket.id, payload.targetPlayerId);
+    });
+
+    socket.on('room:clearBans', () => {
+      roomManager.handleHostClearBans(socket.id);
+    });
+
+    socket.on('room:toggleAdmin', (payload) => {
+      roomManager.handleHostToggleAdmin(socket.id, payload.targetPlayerId);
+    });
+
+    socket.on('room:togglePause', () => {
+      roomManager.handleHostTogglePause(socket.id);
+    });
+
+    socket.on('room:restartMatch', () => {
+      roomManager.handleHostRestartMatch(socket.id);
     });
 
     socket.on('room:addBot', (payload) => {

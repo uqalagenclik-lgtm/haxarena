@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Ban,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,7 +14,9 @@ import {
   Play,
   RotateCcw,
   Send,
+  ShieldCheck,
   Shuffle,
+  Star,
   Target,
   Unlock,
   UserPlus,
@@ -38,6 +41,7 @@ interface CustomRoomLobbyProps {
   room: RoomState;
   localPlayerId: string;
   isHost: boolean;
+  isPrimaryHost: boolean;
   messages: RoomChatMessage[];
   onSendChat: (text: string) => void;
   onEnterWarmup: () => void;
@@ -56,6 +60,7 @@ export function CustomRoomLobby({
   room,
   localPlayerId,
   isHost,
+  isPrimaryHost,
   messages,
   onSendChat,
   onEnterWarmup,
@@ -122,6 +127,16 @@ export function CustomRoomLobby({
 
   const renderPlayerRow = (p: RoomPlayerSlot) => {
     const isMe = p.id === localPlayerId;
+    const ping = typeof p.pingMs === 'number' ? p.pingMs : null;
+    const pingClass =
+      ping === null
+        ? 'text-slate-600'
+        : ping < 60
+          ? 'text-emerald-400'
+          : ping < 120
+            ? 'text-amber-400'
+            : 'text-rose-400';
+
     return (
       <div
         key={p.id}
@@ -146,7 +161,7 @@ export function CustomRoomLobby({
               : 'border-white/[0.07] bg-[#11192b]/90 hover:border-white/15 hover:bg-[#152036]/95'
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[10px] font-black tracking-tighter text-slate-400 shrink-0">
             TR
           </span>
@@ -155,15 +170,25 @@ export function CustomRoomLobby({
             {p.username}
           </span>
           {p.isHost && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-black text-amber-300 shrink-0">
-              <Crown className="h-2.5 w-2.5" /> Kaptan
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-black text-amber-300 shrink-0">
+              <Crown className="h-2.5 w-2.5" /> Kurucu
+            </span>
+          )}
+          {!p.isHost && p.isAdmin && (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-cyan-400/35 bg-cyan-400/15 px-1.5 py-0.5 text-[10px] font-black text-cyan-300 shrink-0">
+              <Star className="h-2.5 w-2.5 fill-current" /> Admin
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {ping !== null && (
+            <span className={`font-mono text-[10px] font-bold mr-0.5 ${pingClass}`} title="Canlı Ping">
+              {ping}ms
+            </span>
+          )}
           {isHost && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               {p.team !== 'RED' && (
                 <button
                   type="button"
@@ -194,6 +219,20 @@ export function CustomRoomLobby({
                   M
                 </button>
               )}
+              {isPrimaryHost && !p.isHost && !p.isBot && (
+                <button
+                  type="button"
+                  onClick={() => socket.emit('room:toggleAdmin', { targetPlayerId: p.id })}
+                  className={`rounded-md p-0.5 transition ${
+                    p.isAdmin
+                      ? 'text-cyan-300 bg-cyan-500/20 hover:bg-cyan-500/30'
+                      : 'text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/15'
+                  }`}
+                  title={p.isAdmin ? 'Admin Yetkisini Al' : 'Yardımcı Kurucu (Admin) Yap'}
+                >
+                  <Star className={`h-3 w-3 ${p.isAdmin ? 'fill-current' : ''}`} />
+                </button>
+              )}
               {!p.isHost && (
                 <button
                   type="button"
@@ -202,17 +241,24 @@ export function CustomRoomLobby({
                       ? socket.emit('room:removeBot', { botId: p.id })
                       : socket.emit('room:kickPlayer', { targetPlayerId: p.id })
                   }
-                  className="rounded-md p-0.5 text-slate-500 hover:bg-red-500/20 hover:text-red-300 transition"
-                  title={p.isBot ? 'Botu Kaldır' : 'Odadan At'}
+                  className="rounded-md p-0.5 text-slate-500 hover:bg-amber-500/20 hover:text-amber-300 transition"
+                  title={p.isBot ? 'Botu Kaldır' : 'Odadan At (Kick)'}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
+              {!p.isHost && !p.isBot && (
+                <button
+                  type="button"
+                  onClick={() => socket.emit('room:banPlayer', { targetPlayerId: p.id })}
+                  className="rounded-md p-0.5 text-slate-500 hover:bg-red-500/25 hover:text-red-300 transition"
+                  title="Odadan Yasakla (Ban)"
+                >
+                  <Ban className="h-3 w-3" />
+                </button>
+              )}
             </div>
           )}
-          <span className="ml-1 font-mono text-[10px] font-bold text-slate-500 w-5 text-right">
-            {p.jerseyNumber}
-          </span>
         </div>
       </div>
     );
@@ -234,7 +280,7 @@ export function CustomRoomLobby({
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
               {room.config.name}
             </h2>
-            <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
               <span className="inline-flex items-center gap-1.5 font-extrabold tracking-wider text-slate-300">
                 <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
                 ODA LOBİSİ
@@ -243,6 +289,9 @@ export function CustomRoomLobby({
               <span>
                 Kurucu:{' '}
                 <strong className="text-slate-200">{hostSlot?.username ?? 'Host'}</strong>
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" /> Alt-Tab Korumalı • 120 Hz
               </span>
             </div>
           </div>
@@ -362,6 +411,18 @@ export function CustomRoomLobby({
                 <RotateCcw className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                 <span>Sıfırla</span>
               </button>
+
+              {isHost && (room.bannedCount ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => socket.emit('room:clearBans')}
+                  className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 transition"
+                  title="Odadan yasaklanan herkesin banını kaldır"
+                >
+                  <Ban className="h-3.5 w-3.5 text-rose-300 shrink-0" />
+                  <span>Ban Aç ({room.bannedCount})</span>
+                </button>
+              )}
             </div>
 
             {/* 3 TEAM COLUMNS: RED | SPECTATORS | BLUE */}

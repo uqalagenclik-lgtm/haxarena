@@ -232,9 +232,13 @@ export const PHYSICS = {
   PLAYER_WALL_BOUNCE: 0.0,
   PLAYER_POST_BOUNCE: 0.5,
 
-  // Original HaxBall Classic kick scaled cleanly to 7.6 ball: reach = 15 + 7.6 + 4 = 26.6, kickStrength = 2.5 @ 120Hz
+  // Pass / Power Shot / Falso (Curve) constants scaled cleanly for 120 Hz & 7.6 ball
   KICK_REACH: 26.6,
-  KICK_STRENGTH: 2.5,
+  KICK_STRENGTH: 2.15,
+  POWER_KICK_STRENGTH: 3.45,
+  POWER_KICK_COOLDOWN_TICKS: 48, // 0.4s @ 120Hz (prevents double-trigger without ever silently dropping F!)
+  CURVE_ACCEL: 0.038,
+  CURVE_SPIN_DECAY: 0.988,
   KICK_FLASH_TICKS: 18,
   /** Enough time for celebration shake + dramatic zoom-out + full REC goal replay until ball hits net */
   GOAL_CELEBRATION_SEC: 4.6,

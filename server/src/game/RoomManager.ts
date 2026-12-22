@@ -71,6 +71,10 @@ interface GameRoom {
   password: string | null;
   config: RoomConfig;
   hostId: string | null;
+  adminIds: Set<string>;
+  bannedKeys: Set<string>;
+  paused: boolean;
+  pausedBy: string | null;
   slots: Map<string, InternalSlot>; // key = slot.id (playerKey or botId)
   engine: PhysicsEngine;
   interval: NodeJS.Timeout | null;
@@ -838,6 +842,13 @@ export class RoomManager {
     if (!target) {
       return { ok: false, error: 'Oda bulunamadı.' };
     }
+
+    if (
+      target.bannedKeys.has(player.playerKey) ||
+      (player.userId && target.bannedKeys.has(player.userId))
+    ) {
+      return { ok: false, error: 'Oda kurucusu tarafından bu odadan yasaklandınız.' };
+    }
     if (target.config.mode === 'PRACTICE') {
       return { ok: false, error: 'Pratik odasına başka oyuncular katılamaz.' };
     }
@@ -970,13 +981,13 @@ export class RoomManager {
     const actorSlot = room.slots.get(ref.slotId);
     if (!actorSlot) return;
 
-    const isHost = room.hostId === actorSlot.id;
-    if (!isHost && room.teamLocked) return;
+    const isStaff = this.isRoomStaff(room, actorSlot.id);
+    if (!isStaff && room.teamLocked) return;
 
-    const slotIdToMove = targetPlayerId && isHost ? targetPlayerId : actorSlot.id;
+    const slotIdToMove = targetPlayerId && isStaff ? targetPlayerId : actorSlot.id;
     const slot = room.slots.get(slotIdToMove);
     if (!slot) return;
-    if (slot.isBot && !isHost) return;
+    if (slot.isBot && !isStaff) return;
 
     if (requestedTeam !== 'SPECTATOR') {
       const eligibility = this.checkSkillTierEligibility(slot, room.config.skillTier);
@@ -1027,7 +1038,7 @@ export class RoomManager {
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
     if (!room) return;
-    if (room.hostId !== ref.slotId) return;
+    if (!this.isRoomStaff(room, ref.slotId)) return;
 
     if (room.config.mode === 'PRACTICE') {
       this.startRoomMatch(room);
@@ -1058,7 +1069,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (
       room.config.mode === 'RANKED_1V1' ||
       room.config.mode === 'RANKED_2V2' ||
@@ -1068,6 +1079,8 @@ export class RoomManager {
     )
       return;
 
+    room.paused = false;
+    room.pausedBy = null;
     this.stopRoomLoop(room);
     room.engine.stopMatch();
     room.matchFinishedHandled = false;
@@ -1077,12 +1090,128 @@ export class RoomManager {
     this.broadcastRoomList();
   }
 
-  public handleHostKickPlayer(socketId: string, targetPlayerId: string): void {
+  public handleHostTogglePause(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
+    if (room.config.mode !== 'CUSTOM' && room.config.mode !== 'CVC') return;
+    if (room.engine.phase === 'WAITING' || room.engine.phase === 'FINISHED') return;
+
+    const actor = room.slots.get(ref.slotId);
+    room.paused = !room.paused;
+    room.pausedBy = room.paused ? actor?.username ?? 'Kurucu' : null;
+    this.sendSystemChat(
+      room.id,
+      room.paused
+        ? `Maç ${room.pausedBy} tarafından duraklatıldı.`
+        : `Maç ${actor?.username ?? 'Kurucu'} tarafından devam ettirildi.`
+    );
+    this.emitRoomState(room);
+  }
+
+  public handleHostRestartMatch(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
+    if (room.config.mode !== 'CUSTOM' && room.config.mode !== 'CVC') return;
+    if (this.countTeam(room, 'RED') === 0 || this.countTeam(room, 'BLUE') === 0) return;
+
+    room.paused = false;
+    room.pausedBy = null;
+    this.startRoomMatch(room);
+    this.sendSystemChat(room.id, 'Maç kurucu tarafından yeniden başlatıldı.');
+    this.emitRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  public handleHostToggleAdmin(socketId: string, targetPlayerId: string): void {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
     if (!room || room.hostId !== ref.slotId) return;
-    if (targetPlayerId === ref.slotId) return;
+    if (targetPlayerId === room.hostId) return;
+
+    const target = room.slots.get(targetPlayerId);
+    if (!target || target.isBot) return;
+
+    if (room.adminIds.has(targetPlayerId)) {
+      room.adminIds.delete(targetPlayerId);
+      this.sendSystemChat(room.id, `${target.username} yardımcı kurucu (Admin) yetkisi alındı.`);
+    } else {
+      room.adminIds.add(targetPlayerId);
+      this.sendSystemChat(room.id, `${target.username} yardımcı kurucu (Admin) yapıldı.`);
+    }
+    this.emitRoomState(room);
+  }
+
+  public handleHostBanPlayer(socketId: string, targetPlayerId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
+    if (targetPlayerId === ref.slotId || targetPlayerId === room.hostId) return;
+
+    const targetSlot = room.slots.get(targetPlayerId);
+    if (!targetSlot) return;
+
+    if (targetSlot.isBot) {
+      room.slots.delete(targetSlot.id);
+      room.engine.removePlayer(targetSlot.id);
+      this.emitRoomState(room);
+      this.broadcastRoomList();
+      return;
+    }
+
+    room.bannedKeys.add(targetSlot.id);
+    if (targetSlot.userId) room.bannedKeys.add(targetSlot.userId);
+    room.adminIds.delete(targetSlot.id);
+    this.sendSystemChat(room.id, `${targetSlot.username} odadan yasaklandı.`);
+
+    if (targetSlot.socketId) {
+      this.io
+        .to(targetSlot.socketId)
+        .emit('room:kicked', 'Oda kurucusu tarafından bu odadan yasaklandınız.');
+      this.leaveCurrentRoom(targetSlot.socketId);
+    }
+    this.emitRoomState(room);
+  }
+
+  public handleHostClearBans(socketId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
+    if (room.bannedKeys.size === 0) return;
+
+    room.bannedKeys.clear();
+    this.sendSystemChat(room.id, 'Oda yasak listesi temizlendi.');
+    this.emitRoomState(room);
+  }
+
+  public updatePlayerPing(socketId: string, pingMs: number): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room) return;
+    const slot = room.slots.get(ref.slotId);
+    if (!slot) return;
+    const safePing = Math.max(1, Math.min(999, Math.round(pingMs)));
+    const prev = slot.pingMs ?? 0;
+    slot.pingMs = safePing;
+    // Refresh lobby ping badges cleanly without spamming during active play
+    if (room.engine.phase === 'WAITING' && Math.abs(safePing - prev) >= 2) {
+      this.emitRoomState(room);
+    }
+  }
+
+  public handleHostKickPlayer(socketId: string, targetPlayerId: string): void {
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref) return;
+    const room = this.rooms.get(ref.roomId);
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
+    if (targetPlayerId === ref.slotId || targetPlayerId === room.hostId) return;
 
     const targetSlot = room.slots.get(targetPlayerId);
     if (!targetSlot) return;
@@ -1105,7 +1234,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.config.mode !== 'CUSTOM') return;
     if (room.slots.size >= 16) return;
 
@@ -1126,7 +1255,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     const slot = room.slots.get(botId);
     if (!slot || !slot.isBot) return;
 
@@ -1140,7 +1269,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
 
     const specs = Array.from(room.slots.values()).filter((s) => s.team === 'SPECTATOR');
@@ -1162,7 +1291,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
 
     const all = Array.from(room.slots.values());
@@ -1198,7 +1327,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.config.mode !== 'CUSTOM' || room.engine.phase !== 'WAITING') return;
 
     for (const s of room.slots.values()) {
@@ -1214,7 +1343,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.config.mode !== 'CUSTOM') return;
 
     room.teamLocked = !room.teamLocked;
@@ -1236,7 +1365,7 @@ export class RoomManager {
     const ref = this.socketToRoom.get(socketId);
     if (!ref) return;
     const room = this.rooms.get(ref.roomId);
-    if (!room || room.hostId !== ref.slotId) return;
+    if (!room || !this.isRoomStaff(room, ref.slotId)) return;
     if (room.engine.phase !== 'WAITING') return;
 
     if (payload.stadiumSize) {
@@ -1279,6 +1408,23 @@ export class RoomManager {
 
     const content = rawContent.trim().slice(0, 220);
     if (!content) return;
+
+    // Pro Host quick chat commands (!p, !rr, !clearbans)
+    if (this.isRoomStaff(room, slot.id)) {
+      const cmd = content.toLowerCase();
+      if (cmd === '!p' || cmd === '!pause') {
+        this.handleHostTogglePause(socketId);
+        return;
+      }
+      if (cmd === '!rr' || cmd === '!restart') {
+        this.handleHostRestartMatch(socketId);
+        return;
+      }
+      if (cmd === '!clearbans') {
+        this.handleHostClearBans(socketId);
+        return;
+      }
+    }
 
     const msg: RoomChatMessage = {
       id: crypto.randomUUID(),
@@ -1444,10 +1590,12 @@ export class RoomManager {
       return;
     }
 
-    // Reassign host if needed (non-official rooms)
+    // Reassign host if needed (prefer Co-Host Admin first, then longest-standing human)
     if (room.hostId === slot.id && !room.config.isOfficial) {
-      const nextHost = remainingHumans[0];
+      const nextHost =
+        remainingHumans.find((h) => room.adminIds.has(h.id)) ?? remainingHumans[0];
       room.hostId = nextHost.id;
+      room.adminIds.delete(nextHost.id);
       nextHost.isHost = true;
       this.sendSystemChat(room.id, `Yeni oda kurucusu: ${nextHost.username}`);
     }
@@ -1512,6 +1660,10 @@ export class RoomManager {
       password,
       config,
       hostId: null,
+      adminIds: new Set(),
+      bannedKeys: new Set(),
+      paused: false,
+      pausedBy: null,
       slots: new Map(),
       engine: null as unknown as PhysicsEngine,
       interval: null,
@@ -1602,15 +1754,21 @@ export class RoomManager {
       room.config.mode === 'RANKED_3V3' || room.config.mode === 'RANKED_5V5';
     const afkCheckIntervalTicks = PHYSICS.TICK_RATE * 5;
 
-    // High-precision fixed 120 Hz accumulator loop (avoids Windows 15.6ms setInterval half-speed bug!)
+    // High-precision fixed 120 Hz accumulator loop @ 4ms cadence (minimizes server jitter & keeps ms ultra-smooth!)
+    // Runs on authoritative Node.js server: 100% immune to Host or Player Alt-Tab!
     const snapshotEvery = Math.max(1, Math.round(PHYSICS.TICK_RATE / PHYSICS.SNAPSHOT_RATE));
     let lastTime = performance.now();
     let accumulator = 0;
 
     room.interval = setInterval(() => {
       const now = performance.now();
-      const dt = Math.min(100, now - lastTime);
+      const dt = Math.min(80, now - lastTime);
       lastTime = now;
+
+      if (room.paused) {
+        return;
+      }
+
       accumulator += dt;
 
       let shouldEmit = false;
@@ -2409,6 +2567,10 @@ export class RoomManager {
     this.io.to(roomId).emit('chat:message', msg);
   }
 
+  private isRoomStaff(room: GameRoom, slotId: string): boolean {
+    return room.hostId === slotId || room.adminIds.has(slotId);
+  }
+
   private serializeRoomState(room: GameRoom): RoomState {
     const players: RoomPlayerSlot[] = Array.from(room.slots.values()).map((s) => ({
       id: s.id,
@@ -2425,6 +2587,8 @@ export class RoomManager {
       isGuest: s.isGuest,
       isBot: s.isBot,
       isHost: s.id === room.hostId,
+      isAdmin: room.adminIds.has(s.id),
+      pingMs: s.isBot ? 1 : s.pingMs,
       team: s.team,
       connected: s.connected,
     }));
@@ -2442,6 +2606,9 @@ export class RoomManager {
       hostId: room.hostId,
       spectatorCount: players.filter((p) => p.team === 'SPECTATOR').length,
       teamLocked: room.teamLocked,
+      paused: room.paused,
+      pausedBy: room.pausedBy,
+      bannedCount: room.bannedKeys.size,
       winStreak: room.winStreak,
       winStreakTeam: room.winStreakTeam,
       pickPhase: room.pickPhase,

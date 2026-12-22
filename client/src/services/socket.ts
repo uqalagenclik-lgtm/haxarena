@@ -20,9 +20,14 @@ export function connectSocket(auth: {
     ''
   );
 
+  // Direct pure WebSocket transport eliminates HTTP polling handshake overhead & minimizes ms!
   activeSocket = io(serverUrl || '/', {
-    transports: serverUrl ? ['websocket', 'polling'] : ['websocket'],
-    upgrade: Boolean(serverUrl),
+    transports: ['websocket'],
+    upgrade: false,
+    reconnection: true,
+    reconnectionDelay: 400,
+    reconnectionDelayMax: 2000,
+    timeout: 10000,
     auth: {
       token: auth.token || undefined,
       guestName: auth.guestName || undefined,

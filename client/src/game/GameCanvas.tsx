@@ -36,7 +36,9 @@ const GAME_KEYS = new Set([
   'KeyD',
   'Space',
   'KeyX',
+  'KeyF',
   'KeyZ',
+  'KeyC',
 ]);
 
 const CAMERA_ZOOM_KEY_MAP: Record<string, CameraZoomMode> = {
@@ -89,6 +91,8 @@ export function GameCanvas({
     left: false,
     right: false,
     kick: false,
+    powerKick: false,
+    curve: 0,
     sprint: false,
   });
 
@@ -120,12 +124,18 @@ export function GameCanvas({
 
     const computeInput = (): InputState => {
       const k = keysRef.current;
+      const curveLeft = k.has('KeyZ');
+      const curveRight = k.has('KeyC');
+      const curve: -1 | 0 | 1 =
+        curveLeft && !curveRight ? -1 : curveRight && !curveLeft ? 1 : 0;
       return {
         up: k.has('ArrowUp') || k.has('KeyW'),
         down: k.has('ArrowDown') || k.has('KeyS'),
         left: k.has('ArrowLeft') || k.has('KeyA'),
         right: k.has('ArrowRight') || k.has('KeyD'),
-        kick: k.has('Space') || k.has('KeyX') || k.has('KeyZ'),
+        kick: k.has('Space') || k.has('KeyX'),
+        powerKick: k.has('KeyF'),
+        curve,
         sprint: false,
       };
     };
@@ -133,7 +143,16 @@ export function GameCanvas({
     const emitIfChanged = (force = false) => {
       if (!canControl) {
         rendererRef.current.setLocalInput(
-          { up: false, down: false, left: false, right: false, kick: false, sprint: false },
+          {
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+            kick: false,
+            powerKick: false,
+            curve: 0,
+            sprint: false,
+          },
           false
         );
         return;
@@ -148,6 +167,8 @@ export function GameCanvas({
         next.left !== prev.left ||
         next.right !== prev.right ||
         next.kick !== prev.kick ||
+        Boolean(next.powerKick) !== Boolean(prev.powerKick) ||
+        (next.curve ?? 0) !== (prev.curve ?? 0) ||
         next.sprint !== prev.sprint
       ) {
         lastInputRef.current = next;
@@ -207,15 +228,25 @@ export function GameCanvas({
       releaseAll();
     };
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        rendererRef.current.onTabResume();
+      } else {
+        releaseAll();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp, { passive: false });
     window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       releaseAll();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [socket, canControl, onOpenChatHotkey, onSelectZoom]);
 

@@ -219,7 +219,9 @@ export default function App() {
       if (!s.connected) return;
       const sent = performance.now();
       s.emit('ping:check', sent, (echo) => {
-        setPingMs(Math.max(1, Math.round(performance.now() - echo)));
+        const rtt = Math.max(1, Math.round(performance.now() - echo));
+        setPingMs(rtt);
+        s.emit('ping:report', rtt);
       });
     };
 

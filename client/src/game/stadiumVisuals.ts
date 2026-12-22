@@ -2532,6 +2532,8 @@ interface FlameTrailPoint {
   nx: number;
   ny: number;
   energy: number;
+  mode: 'power' | 'wind' | 'curve';
+  spin: number;
 }
 
 interface FlameWispParticle {
@@ -2555,6 +2557,8 @@ export class PrismaticBallFlameTrail {
   private prevY = 0;
   private hasPrev = false;
   private kickBoost = 0;
+  private activeShotType: 'normal' | 'power' | 'curve' = 'normal';
+  private powerLatchUntil = 0;
   private lastStepMs = 0;
 
   public clear(): void {
@@ -2562,16 +2566,37 @@ export class PrismaticBallFlameTrail {
     this.wisps.length = 0;
     this.hasPrev = false;
     this.kickBoost = 0;
+    this.activeShotType = 'normal';
+    this.powerLatchUntil = 0;
   }
 
-  public triggerKick(): void {
+  public triggerKick(shotType: 'normal' | 'power' | 'curve' = 'normal'): void {
     this.kickBoost = 1.0;
+    this.activeShotType = shotType;
+    if (shotType === 'power') {
+      this.powerLatchUntil = performance.now() + 950;
+    } else {
+      this.powerLatchUntil = 0;
+    }
   }
 
-  public step(x: number, y: number, nowMs: number): void {
+  public step(
+    x: number,
+    y: number,
+    nowMs: number,
+    shotType?: 'normal' | 'power' | 'curve',
+    spin = 0
+  ): void {
     const dtMs = this.lastStepMs > 0 ? Math.min(40, Math.max(4, nowMs - this.lastStepMs)) : 16.67;
     const dtScale = dtMs / 16.67;
     this.lastStepMs = nowMs;
+
+    if (shotType === 'power') {
+      this.activeShotType = 'power';
+      this.powerLatchUntil = Math.max(this.powerLatchUntil, nowMs + 650);
+    } else if (shotType && nowMs > this.powerLatchUntil) {
+      this.activeShotType = shotType;
+    }
 
     if (!this.hasPrev) {
       this.prevX = x;
@@ -2596,82 +2621,94 @@ export class PrismaticBallFlameTrail {
     // Normalized velocity in pixels per 60Hz frame
     const speed60 = dist / Math.max(0.25, dtScale);
 
-    // Decay kick boost smoothly while ball flies, fade quickly once ball slows down
-    if (speed60 > 2.6) {
-      this.kickBoost = Math.max(this.kickBoost, Math.min(1.0, (speed60 - 2.0) / 3.4));
+    // If ball has nearly stopped, clear power latch immediately so idle ball NEVER glows
+    if (speed60 < 0.85) {
+      this.powerLatchUntil = 0;
+      if (shotType !== 'power') this.activeShotType = 'normal';
     }
-    const decay = speed60 > 1.4 ? 0.972 : 0.88;
+
+    // Decay kick boost smoothly while ball flies, fade quickly once ball slows down
+    if (speed60 > 2.4) {
+      this.kickBoost = Math.max(this.kickBoost, Math.min(1.0, (speed60 - 1.8) / 3.2));
+    }
+    const decay = speed60 > 1.3 ? 0.972 : 0.87;
     this.kickBoost *= Math.pow(decay, dtScale);
     if (this.kickBoost < 0.02) this.kickBoost = 0;
 
-    // Effective flame intensity combines kick boost + current flight speed (ZERO glow when stationary/slow!)
-    const speedFactor = Math.max(0, Math.min(1, (speed60 - 1.5) / 3.4));
-    const movingGate = Math.max(0, Math.min(1, (speed60 - 1.15) / 1.0));
+    // Effective trail intensity (ZERO glow when stationary/slow!)
+    const speedFactor = Math.max(0, Math.min(1, (speed60 - 1.25) / 3.2));
+    const movingGate = Math.max(0, Math.min(1, (speed60 - 1.0) / 0.9));
     const energy = Math.min(1, Math.max(speedFactor, this.kickBoost * movingGate));
 
-    if (dist > 0.6 && speed60 > 1.3 && energy > 0.12) {
+    const isPower = this.activeShotType === 'power' || nowMs <= this.powerLatchUntil;
+    const isCurve = !isPower && (this.activeShotType === 'curve' || Math.abs(spin) > 0.12);
+    const pointMode: 'power' | 'wind' | 'curve' = isPower ? 'power' : isCurve ? 'curve' : 'wind';
+
+    if (dist > 0.55 && speed60 > 1.15 && energy > 0.1) {
       const ux = dx / dist;
       const uy = dy / dist;
       const nx = -uy;
       const ny = ux;
 
-      this.points.push({ x, y, nx, ny, energy });
+      this.points.push({ x, y, nx, ny, energy, mode: pointMode, spin });
       if (this.points.length > 22) {
         this.points.shift();
       }
 
-      // Spawn swirling multi-color flame wisps & hot sparks behind the ball
-      const bR = PHYSICS.BALL_RADIUS;
-      const spawnWisps = energy > 0.55 ? 2 : Math.random() < energy * 1.4 ? 1 : 0;
-      const wispPalette = [
-        '#ff6a00',
-        '#ff8c1a',
-        '#facc15',
-        '#22d3ee',
-        '#d946ef',
-        '#fb923c',
-        '#a855f7',
-      ];
-      for (let i = 0; i < spawnWisps; i++) {
-        const side = (Math.random() - 0.5) * 2;
-        const backOffset = bR * (0.45 + Math.random() * 0.65);
-        const lateral = side * bR * 0.68;
-        const col = wispPalette[Math.floor(Math.random() * wispPalette.length)];
-        this.wisps.push({
-          x: x - ux * backOffset + nx * lateral,
-          y: y - uy * backOffset + ny * lateral,
-          vx: -ux * (0.55 + Math.random() * 1.2) + nx * side * (0.28 + Math.random() * 0.45),
-          vy: -uy * (0.55 + Math.random() * 1.2) + ny * side * (0.28 + Math.random() * 0.45),
-          r: (3.2 + Math.random() * 3.8) * (0.65 + energy * 0.5),
-          grow: 0.16 + Math.random() * 0.14,
-          color: col,
-          kind: 'wisp',
-          phase: Math.random() * Math.PI * 2,
-          life: 0,
-          maxLife: 13 + Math.random() * 12,
-        });
-      }
+      // ONLY Power Shots spawn blazing flame wisps & hot sparks!
+      if (isPower) {
+        const bR = PHYSICS.BALL_RADIUS;
+        const spawnWisps = energy > 0.55 ? 2 : Math.random() < energy * 1.4 ? 1 : 0;
+        const wispPalette = [
+          '#ff6a00',
+          '#ff8c1a',
+          '#facc15',
+          '#22d3ee',
+          '#d946ef',
+          '#fb923c',
+          '#a855f7',
+        ];
+        for (let i = 0; i < spawnWisps; i++) {
+          const side = (Math.random() - 0.5) * 2;
+          const backOffset = bR * (0.45 + Math.random() * 0.65);
+          const lateral = side * bR * 0.68;
+          const col = wispPalette[Math.floor(Math.random() * wispPalette.length)];
+          this.wisps.push({
+            x: x - ux * backOffset + nx * lateral,
+            y: y - uy * backOffset + ny * lateral,
+            vx: -ux * (0.55 + Math.random() * 1.2) + nx * side * (0.28 + Math.random() * 0.45),
+            vy: -uy * (0.55 + Math.random() * 1.2) + ny * side * (0.28 + Math.random() * 0.45),
+            r: (3.2 + Math.random() * 3.8) * (0.65 + energy * 0.5),
+            grow: 0.16 + Math.random() * 0.14,
+            color: col,
+            kind: 'wisp',
+            phase: Math.random() * Math.PI * 2,
+            life: 0,
+            maxLife: 13 + Math.random() * 12,
+          });
+        }
 
-      // Hot flying ember sparks flanking the comet wake
-      if (Math.random() < energy * 0.85) {
-        const side = (Math.random() - 0.5) * 2;
-        const sparkPalette = ['#fef08a', '#fb923c', '#38bdf8', '#f0abfc', '#ffffff'];
-        this.wisps.push({
-          x: x - ux * bR * 0.7 + nx * side * bR * 0.8,
-          y: y - uy * bR * 0.7 + ny * side * bR * 0.8,
-          vx: -ux * (1.2 + Math.random() * 2.2) + nx * side * (0.65 + Math.random() * 1.15),
-          vy: -uy * (1.2 + Math.random() * 2.2) + ny * side * (0.65 + Math.random() * 1.15),
-          r: 1.1 + Math.random() * 1.35,
-          grow: -0.02,
-          color: sparkPalette[Math.floor(Math.random() * sparkPalette.length)],
-          kind: 'ember',
-          phase: Math.random() * Math.PI * 2,
-          life: 0,
-          maxLife: 14 + Math.random() * 14,
-        });
-      }
-      if (this.wisps.length > 90) {
-        this.wisps.splice(0, this.wisps.length - 90);
+        // Hot flying ember sparks flanking the Power Shot comet wake
+        if (Math.random() < energy * 0.85) {
+          const side = (Math.random() - 0.5) * 2;
+          const sparkPalette = ['#fef08a', '#fb923c', '#38bdf8', '#f0abfc', '#ffffff'];
+          this.wisps.push({
+            x: x - ux * bR * 0.7 + nx * side * bR * 0.8,
+            y: y - uy * bR * 0.7 + ny * side * bR * 0.8,
+            vx: -ux * (1.2 + Math.random() * 2.2) + nx * side * (0.65 + Math.random() * 1.15),
+            vy: -uy * (1.2 + Math.random() * 2.2) + ny * side * (0.65 + Math.random() * 1.15),
+            r: 1.1 + Math.random() * 1.35,
+            grow: -0.02,
+            color: sparkPalette[Math.floor(Math.random() * sparkPalette.length)],
+            kind: 'ember',
+            phase: Math.random() * Math.PI * 2,
+            life: 0,
+            maxLife: 14 + Math.random() * 14,
+          });
+        }
+        if (this.wisps.length > 90) {
+          this.wisps.splice(0, this.wisps.length - 90);
+        }
       }
     } else if (this.points.length > 0) {
       // Smoothly retract the tail when the ball slows down
@@ -2709,80 +2746,132 @@ export class PrismaticBallFlameTrail {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Billowing Multi-Color Prismatic Flame Ribbons along the ball wake
+    // 1. Draw Gliding Wind-Stream Ribbons (for normal passes & curved falso passes)
+    //    OR Blazing Prismatic Fire-Plasma Ribbons (EXCLUSIVELY for Power Shots [F]!)
     if (this.points.length >= 2) {
       const n = this.points.length;
       const head = this.points[n - 1];
       const headEnergy = head.energy;
+      const hasPowerPoints = this.points.some((p) => p.mode === 'power');
 
-      // Helper to stroke a sinuous tapered plasma tongue
-      const drawRibbon = (
+      // A) Sleek Aerodynamic Gliding Wind Ribbons for Normal Passes & Falso Curves
+      const drawWindRibbon = (
         rgb: string,
         baseWidth: number,
         alphaScale: number,
+        lateralOffset: number,
         waveAmp: number,
-        waveFreq: number,
         phaseShift: number,
-        sideBias: number
+        onlyCurve = false
       ) => {
         for (let i = 1; i < n; i++) {
           const p0 = this.points[i - 1];
           const p1 = this.points[i];
+          if (p1.mode === 'power') continue;
+          if (onlyCurve && p1.mode !== 'curve') continue;
           const frac = i / (n - 1);
           const e = p1.energy;
-          if (e <= 0.03) continue;
+          if (e <= 0.04) continue;
 
-          const taper = Math.pow(frac, 1.35);
-          const wave0 =
-            (Math.sin(nowMs * 0.019 + (i - 1) * waveFreq + phaseShift) * waveAmp + sideBias) *
-            (1 - (i - 1) / (n - 1)) *
-            (0.6 + e * 0.5);
-          const wave1 =
-            (Math.sin(nowMs * 0.019 + i * waveFreq + phaseShift) * waveAmp + sideBias) *
-            (1 - frac) *
-            (0.6 + e * 0.5);
+          const taper = Math.pow(frac, 1.45);
+          const curveBias0 = p0.mode === 'curve' ? p0.spin * 2.6 * (1 - (i - 1) / (n - 1)) : 0;
+          const curveBias1 = p1.mode === 'curve' ? p1.spin * 2.6 * (1 - frac) : 0;
+          const w0 =
+            (lateralOffset +
+              curveBias0 +
+              Math.sin(nowMs * 0.012 + (i - 1) * 0.45 + phaseShift) * waveAmp) *
+            (0.45 + 0.55 * (1 - (i - 1) / (n - 1)));
+          const w1 =
+            (lateralOffset +
+              curveBias1 +
+              Math.sin(nowMs * 0.012 + i * 0.45 + phaseShift) * waveAmp) *
+            (0.45 + 0.55 * (1 - frac));
 
           ctx.strokeStyle = `rgba(${rgb}, ${(taper * e * alphaScale).toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.8, baseWidth * (0.22 + taper * 0.95) * (0.55 + e * 0.55));
+          ctx.lineWidth = Math.max(0.6, baseWidth * (0.18 + taper * 0.85));
           ctx.beginPath();
-          ctx.moveTo(p0.x + p0.nx * wave0, p0.y + p0.ny * wave0);
-          ctx.lineTo(p1.x + p1.nx * wave1, p1.y + p1.ny * wave1);
+          ctx.moveTo(p0.x + p0.nx * w0, p0.y + p0.ny * w0);
+          ctx.lineTo(p1.x + p1.nx * w1, p1.y + p1.ny * w1);
           ctx.stroke();
         }
       };
 
-      // Outer molten orange-red fire envelope
-      drawRibbon('255, 92, 0', bR * 1.95, 0.36, 4.8, 0.58, 0.0, 0);
-      // Electric cyan plasma ribbon curling on one flank
-      drawRibbon('34, 211, 238', bR * 1.15, 0.42, 6.2, 0.72, 1.4, 3.6);
-      // Vivid violet-magenta arcane flame curling on opposite flank
-      drawRibbon('217, 70, 239', bR * 1.18, 0.40, 6.0, 0.68, 3.8, -3.6);
-      // Blazing amber-gold flame core
-      drawRibbon('251, 191, 36', bR * 1.12, 0.52, 2.8, 0.85, 2.2, 0);
-      // Incandescent white-gold center tongue right behind the ball
-      drawRibbon('255, 248, 214', bR * 0.56, 0.62, 1.4, 0.95, 0.7, 0);
+      // Normal & Curve aerodynamic gliding slipstreams (crisp white air wake!)
+      ctx.globalCompositeOperation = 'source-over';
+      drawWindRibbon('241, 248, 255', bR * 0.85, 0.24, 0, 0.9, 0.0);
+      drawWindRibbon('255, 255, 255', bR * 0.34, 0.42, bR * 0.62, 1.15, 1.3);
+      drawWindRibbon('255, 255, 255', bR * 0.34, 0.42, -bR * 0.62, 1.15, 3.9);
+      // Extra sky-cyan swirling air ribbon ONLY on Falso (Curve) shots!
+      drawWindRibbon('56, 189, 248', bR * 0.52, 0.48, 0, 2.8, 2.1, true);
 
-      // Subtle fiery rear glow ONLY while flying fast (never glows when stationary!)
-      if (headEnergy > 0.32 && n >= 4) {
-        const tailDirX = head.x - this.points[n - 2].x;
-        const tailDirY = head.y - this.points[n - 2].y;
-        const tailLen = Math.hypot(tailDirX, tailDirY);
-        if (tailLen > 1.2) {
-          const rx = ballX - (tailDirX / tailLen) * (bR * 0.65);
-          const ry = ballY - (tailDirY / tailLen) * (bR * 0.65);
-          const wrapGrad = ctx.createRadialGradient(rx, ry, bR * 0.15, rx, ry, bR * 1.45);
-          wrapGrad.addColorStop(0, `rgba(255, 224, 140, ${(headEnergy * 0.38).toFixed(3)})`);
-          wrapGrad.addColorStop(0.55, `rgba(255, 118, 16, ${(headEnergy * 0.24).toFixed(3)})`);
-          wrapGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          ctx.fillStyle = wrapGrad;
-          ctx.beginPath();
-          ctx.arc(rx, ry, bR * 1.45, 0, Math.PI * 2);
-          ctx.fill();
+      // B) Blazing Multi-Color Prismatic Fire-Plasma Ribbons ONLY for Power Shot [F]!
+      if (hasPowerPoints) {
+        ctx.globalCompositeOperation = 'lighter';
+        const drawPowerRibbon = (
+          rgb: string,
+          baseWidth: number,
+          alphaScale: number,
+          waveAmp: number,
+          waveFreq: number,
+          phaseShift: number,
+          sideBias: number
+        ) => {
+          for (let i = 1; i < n; i++) {
+            const p0 = this.points[i - 1];
+            const p1 = this.points[i];
+            if (p1.mode !== 'power') continue;
+            const frac = i / (n - 1);
+            const e = p1.energy;
+            if (e <= 0.03) continue;
+
+            const taper = Math.pow(frac, 1.35);
+            const wave0 =
+              (Math.sin(nowMs * 0.019 + (i - 1) * waveFreq + phaseShift) * waveAmp + sideBias) *
+              (1 - (i - 1) / (n - 1)) *
+              (0.6 + e * 0.5);
+            const wave1 =
+              (Math.sin(nowMs * 0.019 + i * waveFreq + phaseShift) * waveAmp + sideBias) *
+              (1 - frac) *
+              (0.6 + e * 0.5);
+
+            ctx.strokeStyle = `rgba(${rgb}, ${(taper * e * alphaScale).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.8, baseWidth * (0.22 + taper * 0.95) * (0.55 + e * 0.55));
+            ctx.beginPath();
+            ctx.moveTo(p0.x + p0.nx * wave0, p0.y + p0.ny * wave0);
+            ctx.lineTo(p1.x + p1.nx * wave1, p1.y + p1.ny * wave1);
+            ctx.stroke();
+          }
+        };
+
+        drawPowerRibbon('255, 92, 0', bR * 1.95, 0.38, 4.8, 0.58, 0.0, 0);
+        drawPowerRibbon('34, 211, 238', bR * 1.15, 0.44, 6.2, 0.72, 1.4, 3.6);
+        drawPowerRibbon('217, 70, 239', bR * 1.18, 0.42, 6.0, 0.68, 3.8, -3.6);
+        drawPowerRibbon('251, 191, 36', bR * 1.12, 0.55, 2.8, 0.85, 2.2, 0);
+        drawPowerRibbon('255, 248, 214', bR * 0.56, 0.65, 1.4, 0.95, 0.7, 0);
+
+        // Fiery rear wrap glow ONLY during active Power Shot flight
+        if (head.mode === 'power' && headEnergy > 0.32 && n >= 4) {
+          const tailDirX = head.x - this.points[n - 2].x;
+          const tailDirY = head.y - this.points[n - 2].y;
+          const tailLen = Math.hypot(tailDirX, tailDirY);
+          if (tailLen > 1.2) {
+            const rx = ballX - (tailDirX / tailLen) * (bR * 0.65);
+            const ry = ballY - (tailDirY / tailLen) * (bR * 0.65);
+            const wrapGrad = ctx.createRadialGradient(rx, ry, bR * 0.15, rx, ry, bR * 1.45);
+            wrapGrad.addColorStop(0, `rgba(255, 224, 140, ${(headEnergy * 0.4).toFixed(3)})`);
+            wrapGrad.addColorStop(0.55, `rgba(255, 118, 16, ${(headEnergy * 0.26).toFixed(3)})`);
+            wrapGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = wrapGrad;
+            ctx.beginPath();
+            ctx.arc(rx, ry, bR * 1.45, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
     }
 
-    // 2. Swirling Soft Flame Wisps & Crisp Flying Ember Sparks
+    // 2. Swirling Soft Flame Wisps & Crisp Flying Ember Sparks (Power Shot only)
+    ctx.globalCompositeOperation = 'lighter';
     for (const wp of this.wisps) {
       const t = Math.max(0, 1 - wp.life / wp.maxLife);
       if (wp.kind === 'wisp') {

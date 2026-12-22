@@ -36,6 +36,11 @@ export interface SimPlayer {
   input: InputState;
   prevKickHeld: boolean;
   kickArmed: boolean;
+  prevPowerHeld: boolean;
+  powerKickArmed: boolean;
+  powerKickCooldown: number;
+  lastCurveDir: -1 | 0 | 1;
+  lastCurveTick: number;
   kickFlashTicks: number;
   stamina: number;
   staminaExhausted: boolean;
@@ -89,9 +94,13 @@ export class PhysicsEngine {
   public kickoffTouched = false;
   public lastGoal: GoalEventInfo | null = null;
 
-  public ball: BallEntitySnapshot = { x: 0, y: 0, vx: 0, vy: 0 };
+  public ball: BallEntitySnapshot = { x: 0, y: 0, vx: 0, vy: 0, spin: 0, shotType: 'normal' };
   public players: Map<string, SimPlayer> = new Map();
 
+  private ballSpin = 0;
+  private ballShotType: 'normal' | 'power' | 'curve' = 'normal';
+  private ballKickGraceTicks = 0;
+  private ballKickShooterId: string | null = null;
   private celebrationTicks = 0;
   private lastTouch: TouchRecord | null = null;
   private prevTouch: TouchRecord | null = null;
@@ -173,6 +182,11 @@ export class PhysicsEngine {
       input: { ...EMPTY_INPUT },
       prevKickHeld: false,
       kickArmed: false,
+      prevPowerHeld: false,
+      powerKickArmed: false,
+      powerKickCooldown: 0,
+      lastCurveDir: 0,
+      lastCurveTick: -9999,
       kickFlashTicks: 0,
       stamina: PHYSICS.STAMINA_MAX,
       staminaExhausted: false,
@@ -194,12 +208,15 @@ export class PhysicsEngine {
   public setPlayerInput(id: string, input: InputState): void {
     const p = this.players.get(id);
     if (!p || p.isBot) return;
+    const rawCurve = input.curve === -1 ? -1 : input.curve === 1 ? 1 : 0;
     const nextInput: InputState = {
       up: Boolean(input.up),
       down: Boolean(input.down),
       left: Boolean(input.left),
       right: Boolean(input.right),
       kick: Boolean(input.kick),
+      powerKick: Boolean(input.powerKick),
+      curve: rawCurve,
       sprint: Boolean(input.sprint),
     };
     const changed =
@@ -208,6 +225,8 @@ export class PhysicsEngine {
       nextInput.left !== p.input.left ||
       nextInput.right !== p.input.right ||
       nextInput.kick !== p.input.kick ||
+      Boolean(nextInput.powerKick) !== Boolean(p.input.powerKick) ||
+      (nextInput.curve ?? 0) !== (p.input.curve ?? 0) ||
       Boolean(nextInput.sprint) !== Boolean(p.input.sprint);
     const anyHeld =
       nextInput.up ||
@@ -215,9 +234,14 @@ export class PhysicsEngine {
       nextInput.left ||
       nextInput.right ||
       nextInput.kick ||
+      Boolean(nextInput.powerKick) ||
       Boolean(nextInput.sprint);
     if (changed || anyHeld) {
       p.lastInputTick = this.tick;
+    }
+    if (rawCurve !== 0) {
+      p.lastCurveDir = rawCurve;
+      p.lastCurveTick = this.tick;
     }
     p.input = nextInput;
   }
@@ -299,7 +323,11 @@ export class PhysicsEngine {
   }
 
   private resetPositions(): void {
-    this.ball = { x: 0, y: 0, vx: 0, vy: 0 };
+    this.ball = { x: 0, y: 0, vx: 0, vy: 0, spin: 0, shotType: 'normal' };
+    this.ballSpin = 0;
+    this.ballShotType = 'normal';
+    this.ballKickGraceTicks = 0;
+    this.ballKickShooterId = null;
     this.lastTouch = null;
     this.prevTouch = null;
 
@@ -395,7 +423,9 @@ export class PhysicsEngine {
         Math.abs(this.ball.x) > pitchHalfWidth + br * 0.9
       ) {
         this.callbacks.onSound('goal');
-        this.ball = { x: 0, y: 0, vx: 0, vy: 0 };
+        this.ball = { x: 0, y: 0, vx: 0, vy: 0, spin: 0, shotType: 'normal' };
+        this.ballSpin = 0;
+        this.ballShotType = 'normal';
       }
       return;
     }
@@ -486,9 +516,10 @@ export class PhysicsEngine {
       }
     }
 
-    // 1. Player input, kick arming, sprint/stamina, acceleration & damping
+    // 1. Player input, kick & power-shot arming, acceleration & damping
     for (const p of playerList) {
       if (p.kickFlashTicks > 0) p.kickFlashTicks--;
+      if (p.powerKickCooldown > 0) p.powerKickCooldown--;
 
       if (p.input.kick && !p.prevKickHeld) {
         p.kickArmed = true;
@@ -496,6 +527,14 @@ export class PhysicsEngine {
         p.kickArmed = false;
       }
       p.prevKickHeld = p.input.kick;
+
+      const powerHeld = Boolean(p.input.powerKick);
+      if (powerHeld && !p.prevPowerHeld) {
+        p.powerKickArmed = true;
+      } else if (!powerHeld) {
+        p.powerKickArmed = false;
+      }
+      p.prevPowerHeld = powerHeld;
 
       let ix = 0;
       let iy = 0;
@@ -516,7 +555,8 @@ export class PhysicsEngine {
         ix /= len;
         iy /= len;
         // Original HaxBall Classic: holding kick slows acceleration by 30% for fine ball control
-        const accel = p.input.kick ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+        const accel =
+          p.input.kick || p.input.powerKick ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
         p.vx += ix * accel;
         p.vy += iy * accel;
       }
@@ -536,7 +576,24 @@ export class PhysicsEngine {
       p.y += p.vy;
     }
 
-    // 2. Integrate ball (pure linear physics, no curve/falso)
+    // 2. Integrate ball + Magnus Falso (Curve) effect!
+    if (this.ballKickGraceTicks > 0) this.ballKickGraceTicks--;
+    const preSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+    if (Math.abs(this.ballSpin) > 0.015 && preSpeed > 0.28) {
+      const ux = this.ball.vx / preSpeed;
+      const uy = this.ball.vy / preSpeed;
+      // Left perpendicular = (uy, -ux) for spin = -1 (Sol Falso); Right = (-uy, ux) for spin = +1 (Sağ Falso)
+      const perpX = -uy * this.ballSpin;
+      const perpY = ux * this.ballSpin;
+      const magAccel = PHYSICS.CURVE_ACCEL * (Math.min(preSpeed, 4.2) / 2.0);
+      this.ball.vx += perpX * magAccel;
+      this.ball.vy += perpY * magAccel;
+      this.ballSpin *= PHYSICS.CURVE_SPIN_DECAY;
+      if (Math.abs(this.ballSpin) < 0.015) this.ballSpin = 0;
+    } else {
+      this.ballSpin = 0;
+    }
+
     this.ball.vx *= PHYSICS.BALL_DAMPING;
     this.ball.vy *= PHYSICS.BALL_DAMPING;
     const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
@@ -545,12 +602,17 @@ export class PhysicsEngine {
       this.ball.vx *= scale;
       this.ball.vy *= scale;
     }
+    if (ballSpeed < 0.72 && this.ballKickGraceTicks <= 0) {
+      this.ballShotType = 'normal';
+    }
     this.ball.x += this.ball.vx;
     this.ball.y += this.ball.vy;
 
-    // 3. Kick execution
+    // 3. Kick execution (Normal Pass/Shot, Power Shot [F], and Left/Right Falso [Z/C + Kick])
     for (const p of playerList) {
-      if (!p.kickArmed) continue;
+      const wantsPower = p.powerKickArmed;
+      const wantsNormal = p.kickArmed;
+      if (!wantsPower && !wantsNormal) continue;
       const dx = this.ball.x - p.x;
       const dy = this.ball.y - p.y;
       const dist = Math.hypot(dx, dy);
@@ -560,9 +622,19 @@ export class PhysicsEngine {
 
         this.checkSaveBeforeTouch(p);
 
-        // Pure Original HaxBall Classic kick along exact player->ball normal
-        this.ball.vx += nx * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
-        this.ball.vy += ny * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
+        const isPowerShot = wantsPower && p.powerKickCooldown <= 0;
+        const heldCurve = p.input.curve === -1 ? -1 : p.input.curve === 1 ? 1 : 0;
+        // 120ms curve input grace so tapping Z/C + Space/X together ALWAYS registers!
+        const curveDir: -1 | 0 | 1 =
+          heldCurve !== 0
+            ? heldCurve
+            : this.tick - p.lastCurveTick <= 15
+              ? p.lastCurveDir
+              : 0;
+        const kickStrength = isPowerShot ? PHYSICS.POWER_KICK_STRENGTH : PHYSICS.KICK_STRENGTH;
+
+        this.ball.vx += nx * (kickStrength * PHYSICS.BALL_INV_MASS);
+        this.ball.vy += ny * (kickStrength * PHYSICS.BALL_INV_MASS);
 
         const newSpeed = Math.hypot(this.ball.vx, this.ball.vy);
         if (newSpeed > PHYSICS.BALL_MAX_SPEED) {
@@ -570,7 +642,16 @@ export class PhysicsEngine {
           this.ball.vy = (this.ball.vy / newSpeed) * PHYSICS.BALL_MAX_SPEED;
         }
 
+        this.ballSpin = curveDir;
+        this.ballShotType = isPowerShot ? 'power' : curveDir !== 0 ? 'curve' : 'normal';
+        this.ballKickGraceTicks = 20;
+        this.ballKickShooterId = p.id;
+
         p.kickArmed = false;
+        p.powerKickArmed = false;
+        if (isPowerShot) {
+          p.powerKickCooldown = PHYSICS.POWER_KICK_COOLDOWN_TICKS;
+        }
         p.kickFlashTicks = PHYSICS.KICK_FLASH_TICKS;
         this.recordBallTouch(p);
         this.pushImpact({
@@ -578,8 +659,9 @@ export class PhysicsEngine {
           x: this.ball.x,
           y: this.ball.y,
           effect: p.kickEffect,
+          shotType: this.ballShotType,
           team: p.team,
-          intensity: Math.min(1.5, newSpeed / 3.0),
+          intensity: isPowerShot ? 2.0 : Math.min(1.3, newSpeed / 3.0),
         });
         this.callbacks.onSound('kick');
       }
@@ -654,6 +736,11 @@ export class PhysicsEngine {
           p.vy -= jImp * PHYSICS.PLAYER_INV_MASS * ny;
         }
 
+        // Do NOT let the shooter's own follow-through body overlap wipe out their Falso spin or Power Shot flames!
+        if (!(this.ballKickGraceTicks > 0 && p.id === this.ballKickShooterId)) {
+          this.ballSpin *= 0.2;
+          this.ballShotType = 'normal';
+        }
         this.recordBallTouch(p);
       }
     }
@@ -689,6 +776,7 @@ export class PhysicsEngine {
         if (vn < 0) {
           this.ball.vx -= (1 + PHYSICS.BALL_POST_BOUNCE) * vn * nx;
           this.ball.vy -= (1 + PHYSICS.BALL_POST_BOUNCE) * vn * ny;
+          this.ballSpin *= 0.35;
           if (Math.abs(vn) > 0.55) {
             this.pushImpact({
               type: 'post',
@@ -1003,7 +1091,7 @@ export class PhysicsEngine {
         y: Math.round(p.y * 100) / 100,
         vx: Math.round(p.vx * 100) / 100,
         vy: Math.round(p.vy * 100) / 100,
-        kickActive: p.kickArmed,
+        kickActive: p.kickArmed || p.powerKickArmed,
         kickFlash: p.kickFlashTicks > 0,
         stamina: Math.round(p.stamina),
         sprinting: p.sprinting,
@@ -1029,6 +1117,8 @@ export class PhysicsEngine {
         y: Math.round(this.ball.y * 100) / 100,
         vx: Math.round(this.ball.vx * 100) / 100,
         vy: Math.round(this.ball.vy * 100) / 100,
+        spin: Math.round(this.ballSpin * 100) / 100,
+        shotType: this.ballShotType,
       },
       players,
       lastGoal: this.lastGoal,

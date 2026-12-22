@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Play,
+  Pause,
   Square,
   Crown,
   UserX,
@@ -143,6 +144,29 @@ export function MatchView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [room.phase, matchSummary]);
 
+  // Pro Host hotkey: Press 'P' during active Custom/CvC match to Pause/Resume instantly!
+  useEffect(() => {
+    const canPause =
+      (room.hostId === localPlayerId ||
+        Boolean(room.players.find((p) => p.id === localPlayerId)?.isAdmin)) &&
+      (room.config.mode === 'CUSTOM' || room.config.mode === 'CVC') &&
+      (room.phase === 'KICKOFF' ||
+        room.phase === 'PLAYING' ||
+        room.phase === 'GOAL_SCORED' ||
+        room.phase === 'OVERTIME');
+    if (!canPause) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'KeyP' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        socket.emit('room:togglePause');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [socket, room.hostId, room.players, room.config.mode, room.phase, localPlayerId]);
+
   useEffect(() => {
     const onSnapshot = (snap: GameSnapshot) => {
       setLiveScore((prev) => {
@@ -215,7 +239,8 @@ export function MatchView({
   };
 
   const mySlot = room.players.find((p) => p.id === localPlayerId);
-  const isHost = room.hostId === localPlayerId;
+  const isPrimaryHost = room.hostId === localPlayerId;
+  const isHost = isPrimaryHost || Boolean(mySlot?.isAdmin);
   const isRanked =
     room.config.mode === 'RANKED_3V3' ||
     room.config.mode === 'RANKED_5V5' ||
@@ -347,16 +372,75 @@ export function MatchView({
             onFpsUpdate={setFps}
           />
 
-          {/* Host Stop Match button in Custom/CvC/Practice when active */}
+          {/* Pro Host In-Match Floating Control Bar (Pause [P], Restart, Return to Lobby) */}
           {isHost && !isRanked && isPlaying && (
-            <button
-              type="button"
-              onClick={() => socket.emit('room:stopMatch')}
-              className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 backdrop-blur transition"
-            >
-              <Square className="h-3 w-3 text-red-400" />
-              Maçı Durdur
-            </button>
+            <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 p-1 backdrop-blur-md shadow-xl">
+              {(room.config.mode === 'CUSTOM' || room.config.mode === 'CVC') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => socket.emit('room:togglePause')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                      room.paused
+                        ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                        : 'bg-slate-800/90 text-amber-200 hover:bg-slate-700'
+                    }`}
+                    title="Maçı Duraklat / Devam Ettir (P veya !p)"
+                  >
+                    {room.paused ? (
+                      <>
+                        <Play className="h-3 w-3 fill-current" /> Devam
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3 w-3" /> Duraklat (P)
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => socket.emit('room:restartMatch')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-800/90 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-slate-700 transition"
+                    title="Maçı Sıfırla ve Yeniden Başlat (!rr)"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Sıfırla
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => socket.emit('room:stopMatch')}
+                className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 border border-red-500/30 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 transition"
+                title="Maçı Durdur ve Lobiye Dön"
+              >
+                <Square className="h-3 w-3 fill-current" /> Lobi
+              </button>
+            </div>
+          )}
+
+          {/* Live Pause Overlay */}
+          {room.paused && isPlaying && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/55 backdrop-blur-[2px] pointer-events-none">
+              <div className="pointer-events-auto rounded-2xl border border-amber-400/45 bg-[#0c1322]/95 px-7 py-5 text-center shadow-2xl space-y-3">
+                <div className="inline-flex items-center gap-2 text-amber-300 font-black tracking-wider text-base">
+                  <Pause className="h-5 w-5" /> MAÇ DURAKLATILDI
+                </div>
+                <p className="text-xs text-slate-300">
+                  {room.pausedBy
+                    ? `${room.pausedBy} tarafından duraklatıldı.`
+                    : 'Oda kurucusu maçı duraklattı.'}
+                </p>
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={() => socket.emit('room:togglePause')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400 transition shadow-lg shadow-emerald-500/25"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" /> Devam Ettir (P)
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {/* Floating Top Warmup Bar while dribbling freely on the pitch */}
@@ -410,6 +494,7 @@ export function MatchView({
                 room={room}
                 localPlayerId={localPlayerId}
                 isHost={isHost}
+                isPrimaryHost={isPrimaryHost}
                 messages={messages}
                 onSendChat={handleSendChat}
                 onEnterWarmup={() => setWarmupMode(true)}

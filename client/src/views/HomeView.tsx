@@ -118,7 +118,9 @@ const CONTROL_KEYS = new Set([
   'KeyD',
   'Space',
   'KeyX',
+  'KeyF',
   'KeyZ',
+  'KeyC',
 ]);
 
 function isTypingInInput(): boolean {
@@ -290,8 +292,29 @@ export function HomeView({
       { x: pw, y: gh },
     ];
 
-    const player = { x: -105, y: 0, vx: 0, vy: 0, kickArmed: false, prevKick: false, kickFlash: 0 };
-    const ball = { x: 0, y: 0, vx: 0, vy: 0 };
+    const player = {
+      x: -105,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      kickArmed: false,
+      prevKick: false,
+      powerArmed: false,
+      prevPower: false,
+      powerCooldown: 0,
+      kickFlash: 0,
+      lastCurveDir: 0 as -1 | 0 | 1,
+      curveGrace: 0,
+    };
+    const ball: {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      spin: number;
+      shotType: 'normal' | 'power' | 'curve';
+      kickGrace: number;
+    } = { x: 0, y: 0, vx: 0, vy: 0, spin: 0, shotType: 'normal', kickGrace: 0 };
     const ballFlameTrail = new PrismaticBallFlameTrail();
     const footballerAnim = new FootballerAnimTracker();
     const keys = new Set<string>();
@@ -382,15 +405,39 @@ export function HomeView({
       }
 
       if (player.kickFlash > 0) player.kickFlash--;
+      if (player.powerCooldown > 0) player.powerCooldown--;
+      if (player.curveGrace > 0) player.curveGrace--;
+      if (ball.kickGrace > 0) ball.kickGrace--;
 
       const playable = !isTypingInInput();
-      const kickHeld = playable && (keys.has('Space') || keys.has('KeyX') || keys.has('KeyZ'));
+      const kickHeld = playable && (keys.has('Space') || keys.has('KeyX'));
+      const powerHeld = playable && keys.has('KeyF');
+      const heldCurve: -1 | 0 | 1 =
+        playable && keys.has('KeyZ') && !keys.has('KeyC')
+          ? -1
+          : playable && keys.has('KeyC') && !keys.has('KeyZ')
+            ? 1
+            : 0;
+      if (heldCurve !== 0) {
+        player.lastCurveDir = heldCurve;
+        player.curveGrace = 15;
+      }
+      const curveDir: -1 | 0 | 1 =
+        heldCurve !== 0 ? heldCurve : player.curveGrace > 0 ? player.lastCurveDir : 0;
+
       if (kickHeld && !player.prevKick) {
         player.kickArmed = true;
       } else if (!kickHeld) {
         player.kickArmed = false;
       }
       player.prevKick = kickHeld;
+
+      if (powerHeld && !player.prevPower) {
+        player.powerArmed = true;
+      } else if (!powerHeld) {
+        player.powerArmed = false;
+      }
+      player.prevPower = powerHeld;
 
       let ix = 0;
       let iy = 0;
@@ -406,7 +453,7 @@ export function HomeView({
         ix /= len;
         iy /= len;
         // Original HaxBall Classic: holding kick slows acceleration by 30%
-        const accel = kickHeld ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
+        const accel = kickHeld || powerHeld ? PHYSICS.PLAYER_KICKING_ACCEL : PHYSICS.PLAYER_ACCEL;
         player.vx += ix * accel;
         player.vy += iy * accel;
       }
@@ -437,7 +484,20 @@ export function HomeView({
         player.vy = 0;
       }
 
-      // Integrate ball
+      // Integrate ball + Magnus Falso (Curve)
+      const preSpd = Math.hypot(ball.vx, ball.vy);
+      if (Math.abs(ball.spin) > 0.015 && preSpd > 0.28) {
+        const ux = ball.vx / preSpd;
+        const uy = ball.vy / preSpd;
+        const magAccel = PHYSICS.CURVE_ACCEL * (Math.min(preSpd, 4.2) / 2.0);
+        ball.vx += -uy * ball.spin * magAccel;
+        ball.vy += ux * ball.spin * magAccel;
+        ball.spin *= PHYSICS.CURVE_SPIN_DECAY;
+        if (Math.abs(ball.spin) < 0.015) ball.spin = 0;
+      } else {
+        ball.spin = 0;
+      }
+
       ball.vx *= PHYSICS.BALL_DAMPING;
       ball.vy *= PHYSICS.BALL_DAMPING;
       const bSpd = Math.hypot(ball.vx, ball.vy);
@@ -445,31 +505,41 @@ export function HomeView({
         ball.vx = (ball.vx / bSpd) * PHYSICS.BALL_MAX_SPEED;
         ball.vy = (ball.vy / bSpd) * PHYSICS.BALL_MAX_SPEED;
       }
+      if (bSpd < 0.72 && ball.kickGrace <= 0) {
+        ball.shotType = 'normal';
+      }
       ball.x += ball.vx;
       ball.y += ball.vy;
       ballRollX += ball.vx / bR;
       ballRollY -= ball.vy / bR;
 
-      // Kick check
-      if (player.kickArmed) {
+      // Kick check (Normal Pass [Space/X], Power Shot [F], Left/Right Falso [Z/C + Kick])
+      if (player.kickArmed || player.powerArmed) {
         const dx = ball.x - player.x;
         const dy = ball.y - player.y;
         const dist = Math.hypot(dx, dy);
         if (dist <= PHYSICS.KICK_REACH) {
           const nx = dist > 0.001 ? dx / dist : 1;
           const ny = dist > 0.001 ? dy / dist : 0;
-          ball.vx += nx * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
-          ball.vy += ny * (PHYSICS.KICK_STRENGTH * PHYSICS.BALL_INV_MASS);
+          const isPower = player.powerArmed && player.powerCooldown <= 0;
+          const strength = isPower ? PHYSICS.POWER_KICK_STRENGTH : PHYSICS.KICK_STRENGTH;
+          ball.vx += nx * (strength * PHYSICS.BALL_INV_MASS);
+          ball.vy += ny * (strength * PHYSICS.BALL_INV_MASS);
           const ns = Math.hypot(ball.vx, ball.vy);
           if (ns > PHYSICS.BALL_MAX_SPEED) {
             ball.vx = (ball.vx / ns) * PHYSICS.BALL_MAX_SPEED;
             ball.vy = (ball.vy / ns) * PHYSICS.BALL_MAX_SPEED;
           }
+          ball.spin = curveDir;
+          ball.shotType = isPower ? 'power' : curveDir !== 0 ? 'curve' : 'normal';
+          ball.kickGrace = 20;
           player.kickArmed = false;
+          player.powerArmed = false;
+          if (isPower) player.powerCooldown = PHYSICS.POWER_KICK_COOLDOWN_TICKS;
           player.kickFlash = PHYSICS.KICK_FLASH_TICKS;
-          ballFlameTrail.triggerKick();
-          ballAltVel = 1.85;
-          menuShake = Math.max(menuShake, 2.2);
+          ballFlameTrail.triggerKick(ball.shotType);
+          ballAltVel = isPower ? 2.6 : 1.55;
+          menuShake = Math.max(menuShake, isPower ? 4.4 : 2.0);
           soundEngine.play('kick');
         }
       }
@@ -712,9 +782,9 @@ export function HomeView({
         if (sp.life >= sp.maxLife) sparks.splice(i, 1);
       }
 
-      // 4 & 5. Y-Sorted 2.5D Animated Footballer + Prismatic Ball Shot Trail + 3D Rolling Ball
+      // 4 & 5. Y-Sorted 2.5D Animated Footballer + Wind / Power Flame Ball Trail + 3D Rolling Ball
       const nameLabel = user.club ? `[${user.club.tag}] ${user.username}` : user.username;
-      ballFlameTrail.step(ball.x, ball.y, now);
+      ballFlameTrail.step(ball.x, ball.y, now, ball.shotType, ball.spin);
       ballFlameTrail.draw(ctx, ball.x, ball.y, now);
 
       const drawLocalFootballer = () => {
@@ -734,7 +804,7 @@ export function HomeView({
             jerseyNumber: user.jerseyNumber,
             label: nameLabel,
             isLocal: true,
-            kickActive: player.kickArmed,
+            kickActive: player.kickArmed || player.powerArmed,
             kickFlash: player.kickFlash > 0,
             championStreak: streak,
             now,

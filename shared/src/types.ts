@@ -495,6 +495,8 @@ export interface RoomPlayerSlot {
   isGuest: boolean;
   isBot: boolean;
   isHost: boolean;
+  isAdmin?: boolean;
+  pingMs?: number;
   team: SlotTeam;
   connected: boolean;
 }
@@ -536,6 +538,9 @@ export interface RoomState {
   hostId: string | null;
   spectatorCount: number;
   teamLocked?: boolean;
+  paused?: boolean;
+  pausedBy?: string | null;
+  bannedCount?: number;
   winStreak?: number;
   winStreakTeam?: Team | null;
   pickPhase?: PickPhaseState | null;
@@ -547,6 +552,9 @@ export interface InputState {
   left: boolean;
   right: boolean;
   kick: boolean;
+  powerKick?: boolean;
+  /** -1 = Left Falso (Z + Kick), 0 = Straight, +1 = Right Falso (C + Kick) */
+  curve?: -1 | 0 | 1;
   sprint?: boolean;
 }
 
@@ -570,11 +578,15 @@ export interface PlayerEntitySnapshot {
   isBot: boolean;
 }
 
+export type BallShotType = 'normal' | 'power' | 'curve';
+
 export interface BallEntitySnapshot {
   x: number;
   y: number;
   vx: number;
   vy: number;
+  spin?: number;
+  shotType?: BallShotType;
 }
 
 export interface VisualImpactEvent {
@@ -584,6 +596,7 @@ export interface VisualImpactEvent {
   y: number;
   effect?: KickEffectId;
   celebration?: GoalCelebrationId;
+  shotType?: BallShotType;
   team?: Team;
   intensity?: number;
 }
@@ -883,6 +896,7 @@ export interface CreateTournamentPayload {
 
 export interface ClientToServerEvents {
   'ping:check': (sentAt: number, cb: (sentAt: number) => void) => void;
+  'ping:report': (pingMs: number) => void;
   'rooms:list': (cb: (rooms: RoomSummary[]) => void) => void;
   'room:create': (
     payload: CreateRoomPayload,
@@ -905,6 +919,11 @@ export interface ClientToServerEvents {
   'room:startMatch': () => void;
   'room:stopMatch': () => void;
   'room:kickPlayer': (payload: { targetPlayerId: string }) => void;
+  'room:banPlayer': (payload: { targetPlayerId: string }) => void;
+  'room:clearBans': () => void;
+  'room:toggleAdmin': (payload: { targetPlayerId: string }) => void;
+  'room:togglePause': () => void;
+  'room:restartMatch': () => void;
   'room:addBot': (payload?: { team?: SlotTeam }) => void;
   'room:removeBot': (payload: { botId: string }) => void;
   'room:autoAssign': () => void;
