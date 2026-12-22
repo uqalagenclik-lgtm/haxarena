@@ -943,7 +943,7 @@ export interface ClientToServerEvents {
   'game:quickChat': (id: QuickChatId) => void;
   'p2p:signal': (payload: {
     targetPlayerId: string;
-    kind: 'offer' | 'answer' | 'ice';
+    kind: 'ready' | 'offer' | 'answer' | 'ice';
     data: unknown;
   }) => void;
   'p2p:relay': (payload: {
@@ -1046,7 +1046,7 @@ export interface ServerToClientEvents {
   'game:ended': (summary: MatchEndSummary) => void;
   'p2p:signal': (payload: {
     fromPlayerId: string;
-    kind: 'offer' | 'answer' | 'ice';
+    kind: 'ready' | 'offer' | 'answer' | 'ice';
     data: unknown;
   }) => void;
   'p2p:relay': (payload: {

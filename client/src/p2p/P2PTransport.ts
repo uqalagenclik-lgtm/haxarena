@@ -85,6 +85,7 @@ export class P2PTransport {
   private peerRemoteDescSet = false;
   private peerUseRelay = false;
   private peerFallbackTimer: number | null = null;
+  private peerReadyTimer: number | null = null;
   private peerPingTimer: number | null = null;
   private peerInputHeartbeatTimer: number | null = null;
   private peerMetaById = new Map<string, RoomPlayerSlot>();
@@ -105,7 +106,7 @@ export class P2PTransport {
 
   private boundOnSignal: (payload: {
     fromPlayerId: string;
-    kind: 'offer' | 'answer' | 'ice';
+    kind: 'ready' | 'offer' | 'answer' | 'ice';
     data: unknown;
   }) => void;
   private boundOnRelay: (payload: {
@@ -472,13 +473,45 @@ export class P2PTransport {
   // ==================== PEER MODE ====================
 
   private bootPeerMode(): void {
-    // Fallback timer: if Host's direct UDP channel doesn't open within 4.5s, switch to relay
+    // Immediately tell the Host we are mounted and ready to receive a WebRTC Offer!
+    // Fixes the race condition where Host sent offer before Peer's MatchView mounted.
+    const sendReady = () => {
+      if (this.destroyed || this.isHost || !this.hostId) return;
+      if (this.peerFast && this.peerFast.readyState === 'open') {
+        if (this.peerReadyTimer !== null) {
+          window.clearInterval(this.peerReadyTimer);
+          this.peerReadyTimer = null;
+        }
+        return;
+      }
+      this.socket.emit('p2p:signal', {
+        targetPlayerId: this.hostId,
+        kind: 'ready',
+        data: null,
+      });
+    };
+    sendReady();
+    let readyAttempts = 0;
+    this.peerReadyTimer = window.setInterval(() => {
+      readyAttempts++;
+      if (readyAttempts >= 5 || (this.peerFast && this.peerFast.readyState === 'open')) {
+        if (this.peerReadyTimer !== null) {
+          window.clearInterval(this.peerReadyTimer);
+          this.peerReadyTimer = null;
+        }
+        return;
+      }
+      sendReady();
+    }, 900);
+
+    // Fallback timer: if Host's direct UDP channel doesn't open within 2.8s, bridge via relay
+    // (still auto-upgrades to direct P2P UDP the moment ICE finishes!)
     this.peerFallbackTimer = window.setTimeout(() => {
       if (!this.peerFast || this.peerFast.readyState !== 'open') {
         this.peerUseRelay = true;
         this.emitStatus('P2P_RELAY', this.currentPingMs);
       }
-    }, 4500);
+    }, 2800);
 
     // Direct UDP RTT ping every 1.5s
     this.peerPingTimer = window.setInterval(() => {
@@ -518,6 +551,10 @@ export class P2PTransport {
         if (this.peerFallbackTimer !== null) {
           window.clearTimeout(this.peerFallbackTimer);
           this.peerFallbackTimer = null;
+        }
+        if (this.peerReadyTimer !== null) {
+          window.clearInterval(this.peerReadyTimer);
+          this.peerReadyTimer = null;
         }
         this.emitStatus('P2P_UDP', this.currentPingMs);
         // Immediate ping probe on open
@@ -588,12 +625,20 @@ export class P2PTransport {
 
   private async handleSignal(
     fromPlayerId: string,
-    kind: 'offer' | 'answer' | 'ice',
+    kind: 'ready' | 'offer' | 'answer' | 'ice',
     data: unknown
   ): Promise<void> {
     if (this.destroyed) return;
 
     if (this.isHost) {
+      if (kind === 'ready') {
+        const existing = this.hostPeers.get(fromPlayerId);
+        // Peer just mounted & asked for an offer — if UDP isn't already open, send fresh offer now!
+        if (!existing || !existing.fast || existing.fast.readyState !== 'open') {
+          void this.createHostPeerLink(fromPlayerId);
+        }
+        return;
+      }
       const link = this.hostPeers.get(fromPlayerId);
       if (!link) return;
       try {
@@ -720,6 +765,10 @@ export class P2PTransport {
     if (this.peerFallbackTimer !== null) {
       window.clearTimeout(this.peerFallbackTimer);
       this.peerFallbackTimer = null;
+    }
+    if (this.peerReadyTimer !== null) {
+      window.clearInterval(this.peerReadyTimer);
+      this.peerReadyTimer = null;
     }
     if (this.peerPingTimer !== null) {
       window.clearInterval(this.peerPingTimer);

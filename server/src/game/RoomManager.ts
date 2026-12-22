@@ -1765,7 +1765,7 @@ export class RoomManager {
   public forwardP2PSignal(
     socketId: string,
     targetPlayerId: string,
-    kind: 'offer' | 'answer' | 'ice',
+    kind: 'ready' | 'offer' | 'answer' | 'ice',
     data: unknown
   ): void {
     const ref = this.socketToRoom.get(socketId);

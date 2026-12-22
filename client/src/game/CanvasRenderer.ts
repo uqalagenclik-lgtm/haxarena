@@ -135,6 +135,8 @@ export class CanvasRenderer {
     sprint: false,
   };
   private localCanControl = false;
+  private networkPingMs = 0;
+  private predHistory: Array<{ t: number; x: number; y: number; vx: number; vy: number }> = [];
   private pred = {
     initialized: false,
     x: 0,
@@ -146,11 +148,23 @@ export class CanvasRenderer {
     lastSnapTick: -1,
   };
 
+  public setPingMs(ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    if (ms <= 2) {
+      this.networkPingMs = 0;
+    } else if (this.networkPingMs === 0) {
+      this.networkPingMs = ms;
+    } else {
+      this.networkPingMs = this.networkPingMs * 0.8 + ms * 0.2;
+    }
+  }
+
   public setLocalInput(input: InputState, canControl: boolean): void {
     this.localInput = input;
     this.localCanControl = canControl;
     if (!canControl) {
       this.pred.initialized = false;
+      this.predHistory = [];
     }
   }
 
@@ -516,16 +530,30 @@ export class CanvasRenderer {
     });
 
     const ballJump = Math.hypot(b.ball.x - a.ball.x, b.ball.y - a.ball.y);
+    let ballOut = b.ball;
+    if (ballJump <= 100) {
+      // Smooth Cubic Hermite interpolation for ball so fast passes & falso curves glide like silk
+      const dtTicks = Math.max(0.5, Math.min(6, b.tick - a.tick || 2));
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      const mx0 = a.ball.vx * dtTicks;
+      const my0 = a.ball.vy * dtTicks;
+      const mx1 = b.ball.vx * dtTicks;
+      const my1 = b.ball.vy * dtTicks;
+      ballOut = {
+        ...b.ball,
+        x: h00 * a.ball.x + h10 * mx0 + h01 * b.ball.x + h11 * mx1,
+        y: h00 * a.ball.y + h10 * my0 + h01 * b.ball.y + h11 * my1,
+      };
+    }
+
     return {
       ...b,
-      ball:
-        ballJump > 100
-          ? b.ball
-          : {
-              ...b.ball,
-              x: a.ball.x + (b.ball.x - a.ball.x) * t,
-              y: a.ball.y + (b.ball.y - a.ball.y) * t,
-            },
+      ball: ballOut,
       players,
     };
   }
@@ -745,27 +773,71 @@ export class CanvasRenderer {
       this.pred.lastNow = now;
       this.pred.accMs = 0;
       this.pred.lastSnapTick = liveLatest.tick;
+      this.predHistory = [{ t: now, x: serverMe.x, y: serverMe.y, vx: serverMe.vx, vy: serverMe.vy }];
       return this.pred;
     }
 
-    // Reconcile smoothly whenever a newer authoritative snapshot arrives
+    // Time-aligned lag-compensated reconciliation:
+    // Compare authoritative `serverMe` against where we predicted we were `RTT` ms ago,
+    // NOT where we are right now — eliminates backward rubberbanding pull at 40-120ms ping!
     if (liveLatest.tick !== this.pred.lastSnapTick) {
       this.pred.lastSnapTick = liveLatest.tick;
-      const errDist = Math.hypot(serverMe.x - this.pred.x, serverMe.y - this.pred.y);
-      if (errDist > 52) {
+
+      const rawDist = Math.hypot(serverMe.x - this.pred.x, serverMe.y - this.pred.y);
+      if (rawDist > 85) {
         // Hard snap on kickoff / goal reset / respawn
         this.pred.x = serverMe.x;
         this.pred.y = serverMe.y;
         this.pred.vx = serverMe.vx;
         this.pred.vy = serverMe.vy;
+        this.predHistory = [{ t: now, x: serverMe.x, y: serverMe.y, vx: serverMe.vx, vy: serverMe.vy }];
       } else {
-        // Smooth blend absorbs collisions/blocks without rubberbanding
-        const blendPos = errDist > 18 ? 0.28 : 0.16;
-        const blendVel = errDist > 18 ? 0.3 : 0.2;
-        this.pred.x += (serverMe.x - this.pred.x) * blendPos;
-        this.pred.y += (serverMe.y - this.pred.y) * blendPos;
-        this.pred.vx += (serverMe.vx - this.pred.vx) * blendVel;
-        this.pred.vy += (serverMe.vy - this.pred.vy) * blendVel;
+        const lookbackMs = Math.min(220, Math.max(0, this.networkPingMs));
+        let refX = this.pred.x;
+        let refY = this.pred.y;
+        let refVx = this.pred.vx;
+        let refVy = this.pred.vy;
+
+        if (lookbackMs >= 8 && this.predHistory.length >= 2) {
+          const targetT = now - lookbackMs;
+          // Find historical predicted state at `targetT`
+          let hA = this.predHistory[0];
+          let hB = this.predHistory[this.predHistory.length - 1];
+          if (targetT <= hA.t) {
+            refX = hA.x;
+            refY = hA.y;
+            refVx = hA.vx;
+            refVy = hA.vy;
+          } else if (targetT < hB.t) {
+            for (let i = this.predHistory.length - 2; i >= 0; i--) {
+              if (this.predHistory[i].t <= targetT && this.predHistory[i + 1].t >= targetT) {
+                hA = this.predHistory[i];
+                hB = this.predHistory[i + 1];
+                const span = Math.max(1, hB.t - hA.t);
+                const frac = Math.max(0, Math.min(1, (targetT - hA.t) / span));
+                refX = hA.x + (hB.x - hA.x) * frac;
+                refY = hA.y + (hB.y - hA.y) * frac;
+                refVx = hA.vx + (hB.vx - hA.vx) * frac;
+                refVy = hA.vy + (hB.vy - hA.vy) * frac;
+                break;
+              }
+            }
+          }
+        }
+
+        const errX = serverMe.x - refX;
+        const errY = serverMe.y - refY;
+        const errDist = Math.hypot(errX, errY);
+
+        if (errDist > 1.8) {
+          // Only correct genuine divergence (collisions/blocks), never fight normal running!
+          const blendPos = errDist > 24 ? 0.26 : 0.14;
+          const blendVel = errDist > 24 ? 0.22 : 0.12;
+          this.pred.x += errX * blendPos;
+          this.pred.y += errY * blendPos;
+          this.pred.vx += (serverMe.vx - refVx) * blendVel;
+          this.pred.vy += (serverMe.vy - refVy) * blendVel;
+        }
       }
     }
 
@@ -904,6 +976,19 @@ export class CanvasRenderer {
           }
         }
       }
+    }
+
+    // Record predicted trajectory for lag-compensated reconciliation
+    this.predHistory.push({
+      t: now,
+      x: this.pred.x,
+      y: this.pred.y,
+      vx: this.pred.vx,
+      vy: this.pred.vy,
+    });
+    const cutoff = now - 420;
+    while (this.predHistory.length > 2 && this.predHistory[0].t < cutoff) {
+      this.predHistory.shift();
     }
 
     return this.pred;

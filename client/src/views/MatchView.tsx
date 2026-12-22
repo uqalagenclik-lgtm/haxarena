@@ -439,6 +439,7 @@ export function MatchView({
             canControl={canControl}
             onOpenChatHotkey={handleOpenChatHotkey}
             onFpsUpdate={setFps}
+            pingMs={room.isP2PHosted && p2pPingMs !== null ? p2pPingMs : pingMs}
             subscribeP2PSnapshot={room.isP2PHosted ? subscribeP2PSnapshot : undefined}
             onP2PInput={room.isP2PHosted ? handleP2PInput : undefined}
           />

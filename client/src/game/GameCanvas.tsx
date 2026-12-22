@@ -23,6 +23,8 @@ interface GameCanvasProps {
   canControl: boolean;
   onOpenChatHotkey?: () => void;
   onFpsUpdate?: (fps: number) => void;
+  /** Live network RTT in ms for lag-compensated zero-rubberband local prediction */
+  pingMs?: number;
   /** Optional direct WebRTC P2P snapshot subscriber (bypasses server snapshots) */
   subscribeP2PSnapshot?: (cb: (snap: GameSnapshot) => void) => () => void;
   /** Optional direct WebRTC P2P input sender (bypasses server game:input) */
@@ -81,6 +83,7 @@ export function GameCanvas({
   canControl,
   onOpenChatHotkey,
   onFpsUpdate,
+  pingMs = 0,
   subscribeP2PSnapshot,
   onP2PInput,
 }: GameCanvasProps) {
@@ -90,6 +93,10 @@ export function GameCanvas({
   useEffect(() => {
     rendererRef.current.setShakeEnabled(shakeEnabled);
   }, [shakeEnabled]);
+
+  useEffect(() => {
+    rendererRef.current.setPingMs(pingMs);
+  }, [pingMs]);
   const keysRef = useRef<Set<string>>(new Set());
   const lastInputRef = useRef<InputState>({
     up: false,
